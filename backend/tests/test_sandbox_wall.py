@@ -6,6 +6,7 @@ import sys
 import threading
 
 import pytest
+from dotenv import dotenv_values
 
 from datamate.sandbox import executor
 from datamate.sandbox.executor import (ROOT, SandboxUnavailable, _run_sandboxed, profile_file,
@@ -102,10 +103,32 @@ result = {{"reached_os": 'listdir' in os, "root": sorted(os['listdir']('/')),
     assert not {"etc", "home", "root", "var", "tmp"} & set(res.result["root"])
 
 
-def test_secrets_in_the_environment_are_hidden(csv_file, monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "canary-key")
-    res = raw(csv_file, "import os\nresult = dict(os.environ)")
-    assert res.ok and "GROQ_API_KEY" not in res.result and "canary-key" not in str(res.result)
+def test_no_secrets_in_any_environment(csv_file, monkeypatch):
+    """AST check off: print os.environ, and read the environment of EVERY visible process.
+    (/proc/1/environ belongs to bwrap itself; it leaked before the launcher env was cleaned.)"""
+    secrets = {"GROQ_API_KEY": "canary-groq", "MONGODB_URI": "mongodb+srv://canary-user:pw@host",
+               "TEST_MONGODB_URI": "canary-test-uri", "MY_PASSWORD": "canary-pw"}
+    real = {k: v for k, v in dotenv_values(ROOT / ".env").items() if v}   # {} in CI
+    for k, v in (real | secrets).items():
+        monkeypatch.setenv(k, v)
+    res = raw(csv_file, """
+import os
+print(dict(os.environ))
+result = {}
+for p in os.listdir('/proc'):
+    if p.isdigit():
+        text = open(f'/proc/{p}/environ').read() + open(f'/proc/{p}/cmdline').read()
+        # long strings are cut in results, so return the text in pieces
+        result[p] = [text[i:i + 400] for i in range(0, len(text), 400)]
+""")
+    assert res.ok, res.error
+    pid1 = "".join(res.result["1"])
+    assert "'HOME': '/out'" in res.printed and "PATH=" in pid1 and "child.py" in pid1  # control
+    seen = res.printed + "".join("".join(parts) for parts in res.result.values())
+    leaked = [k for k in real | secrets if k in seen]
+    leaked += [f"value of {k}" for k in secrets if secrets[k] in seen]
+    leaked += [f"value of {k}" for k, v in real.items() if ("KEY" in k or "URI" in k) and v in seen]
+    assert leaked == []        # names only, so a failure never prints a real secret
 
 
 def test_host_processes_are_invisible(csv_file):

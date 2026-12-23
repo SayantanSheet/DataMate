@@ -54,7 +54,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - **Docker:** ruled out by disk. **RestrictedPython / WASM:** awkward with pandas.
 - **Recommended: AST check, then bubblewrap, then limits.** The AST check gives early feedback; bubblewrap is the real wall. If bubblewrap is missing, DataMate refuses to run code.
 - I tested it here: network unreachable, `/home` and `/workspace` invisible, data read-only, 26 ms start for plain Python. A memory bomb and an endless loop were both killed with nothing left running.
-- Limits: 10 s wall time, CPU and memory rlimits, a cgroup cap on memory and process count where systemd offers it, a cap on output size, and an empty environment so no keys are visible.
+- Limits: 10 s wall time, CPU and memory rlimits, a cgroup cap on memory and process count where systemd offers it, a cap on output size, and a minimal environment for the whole chain, including bubblewrap itself: `--clearenv` alone is not enough, because `/proc/1/environ` shows what bubblewrap was started with.
 - Allowed imports: pandas, numpy, math, datetime, statistics. No chart library is needed, because our own code builds the charts.
 - Blocked names: os, sys, subprocess, socket, shutil, pathlib, importlib, ctypes, pickle, open, eval, exec, compile, `__import__`, globals, locals, vars, getattr/setattr/delattr, and any attribute starting with `_`. Also blocked: `str.format`, `df.eval`/`query`, and pandas/numpy file readers and writers.
 - The code gets a DataFrame copy called `df` and can write only to one temporary output folder.
@@ -116,4 +116,10 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - Loader tests on small made-up files: UTF-8, Windows-1252 and latin-1 text, both date orders, ambiguous dates, and a file name with spaces and a dash.
 - Security tests: forbidden import, reading outside the copy, network, endless loop, memory bomb, writing outside the output folder, injection cell, and escape tricks such as `().__class__.__bases__[0].__subclasses__()`. Each attack is also run with the AST check off, to prove bubblewrap stops it alone.
 - Done when all tests pass and `profile` reproduces the numbers above for both files. Commit, then stop for your review.
-- Open check: GitHub's CI machines may restrict bubblewrap. If so, CI needs one extra setup step; the security tests will not be skipped silently.
+
+## CI and the sandbox (planned, built in Phase 6)
+- **Problem:** Ubuntu 23.10 and later can block unprivileged user namespaces through AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`). bubblewrap needs them, so on GitHub's runners it may be missing or fail with a permission error.
+- **Plan A, preferred:** run the real sandbox tests in CI. Install bubblewrap with apt, then allow it on the throwaway runner with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. This lowers a protection, so it is only for CI, never for a user's machine. `python -m datamate doctor` runs next and must succeed.
+- **Plan B, if A stops working:** skip only the tests that start bubblewrap, with the reason shown in the test summary. AST, loader, agent and number-check tests still run. A skip must be requested with an explicit setting; by default a missing sandbox is a failure, so tests can't disappear unnoticed.
+- The two cgroup tests may be skipped on runners without a systemd user session. The rlimit memory test still runs there.
+- Not tested on GitHub yet.

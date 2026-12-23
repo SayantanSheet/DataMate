@@ -2,7 +2,8 @@
 
 Layers, each tested on its own in tests/test_sandbox_*.py:
   1. ast_check.py       refuse code that isn't plain pandas (before anything runs)
-  2. bubblewrap         no network; only a read-only COPY of the data is visible
+  2. bubblewrap         no network; only a read-only COPY of the data is visible; the whole
+                        chain starts with a minimal environment, so no secrets inside
   3. rlimits + cgroup   CPU, memory, processes, file size; plus a wall-clock timeout here
   4. output             size-capped JSON, checked here; never pickle
 
@@ -134,10 +135,20 @@ def _command(bwrap: str, in_dir: Path, limits: Limits) -> list[str]:
     return cmd
 
 
+def _launcher_env() -> dict[str, str]:
+    """Environment for bwrap / systemd-run themselves. `--clearenv` only cleans the child:
+    bwrap stays visible inside the sandbox as process 1, and /proc/1/environ would show
+    whatever it was started with. So it must never be started with our secrets."""
+    keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")  # systemd-run --user needs these
+    return {"PATH": SYSTEM_PATH, "LANG": "C.UTF-8"} | {
+        k: os.environ[k] for k in keep if k in os.environ}
+
+
 def _watch(cmd: list[str], limits: Limits) -> tuple[str | None, int, bytes, bytes]:
     """Run and read the output. Returns (why we stopped it or None, exit code, out, err)."""
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, start_new_session=True)
+                            stderr=subprocess.PIPE, start_new_session=True,
+                            env=_launcher_env())
     out, err, stopped = bytearray(), bytearray(), None
     deadline = time.monotonic() + limits.wall_s
     try:
