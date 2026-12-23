@@ -1,0 +1,20 @@
+# DataMate backend. Install with --no-cache-dir (scripts/install.sh does this).
+# Data (pandas 2.x: models have seen far more 2.x code than 3.x)
+pandas>=2.3,<3
+numpy>=2,<3
+openpyxl>=3.1
+# Agent (Phase 2)
+langgraph>=1.3,<2
+langgraph-checkpoint-mongodb>=0.5,<0.6
+groq>=1.7,<2
+pymongo>=4.18.2,<5
+pydantic>=2.13
+python-dotenv>=1.0
+# API (Phase 5)
+fastapi>=0.135
+uvicorn>=0.30
+python-multipart>=0.0.9
+httpx>=0.27
+# Tests
+pytest>=8
+pytest-asyncio>=0.24
