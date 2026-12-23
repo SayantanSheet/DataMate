@@ -1,0 +1,289 @@
+"""The agent as a LangGraph graph.
+
+    profile -> write_code -> check_code -> run_code -> check_result -> write_answer -> check_answer
+                   ^             |            |             |               ^               |
+                   +-------------+------------+-------------+               +--- 1 rewrite --+
+                        any failure, up to 3 tries                      then a plain code-made answer
+
+The LLM is called in only two nodes (write_code, write_answer). Everything else is code.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from ..llm import LLM
+from ..sandbox import SandboxResult, profile_file, run_code
+from ..sandbox.ast_check import check_code
+from ..store import Store, cache_key
+from . import prompts
+from .numbers import DIGITS, unsupported_numbers
+
+MAX_TRIES = 3
+PROFILE_VERSION = 1   # raise this when the profile format changes
+
+LANGUAGES = {"en": "the language and script of the question", "hi": "Hindi (Devanagari script)",
+             "bn": "Bengali (Bengali script)"}
+SCRIPTS = {"hi": re.compile(r"[\u0904-\u0939]"), "bn": re.compile(r"[\u0985-\u09B9]")}
+TEXT = {
+    "period": {"en": "Period used", "hi": "अवधि", "bn": "সময়কাল"},
+    "result": {"en": "Here is the result:", "hi": "यह रहा परिणाम:", "bn": "ফলাফল এখানে:"},
+    "failed": {
+        "en": "I could not answer this: the code failed on every try. The last code and error are shown.",
+        "hi": "मैं इसका जवाब नहीं दे सका: कोड हर कोशिश में असफल रहा। आख़िरी कोड और error दिखाए गए हैं।",
+        "bn": "আমি এর উত্তর দিতে পারিনি: প্রতিবারই কোড ব্যর্থ হয়েছে। শেষ কোড ও error দেখানো হয়েছে।"},
+    "missing": {"en": "This file does not have the data needed for that. Its columns are: ",
+                "hi": "इस फ़ाइल में इसके लिए ज़रूरी डेटा नहीं है। इसके कॉलम हैं: ",
+                "bn": "এই ফাইলে এর জন্য দরকারি তথ্য নেই। এর কলামগুলো হলো: "},
+    "unclear": {"en": "Please say more exactly what you want. The columns are: ",
+                "hi": "कृपया थोड़ा और स्पष्ट पूछें। कॉलम हैं: ",
+                "bn": "অনুগ্রহ করে আরও স্পষ্ট করে বলুন। কলামগুলো হলো: "},
+}
+
+
+class State(TypedDict, total=False):
+    question: str
+    file_name: str
+    path: str
+    load_options: dict
+    language: str          # en | hi | bn
+    profile: dict
+    action: str            # code | clarify | cannot_answer
+    code: str
+    message: str
+    assumptions: str
+    attempts: list[dict]   # {code, status, error, model, cached}
+    last_run: dict
+    result: Any
+    draft: str
+    rewrites: int
+    problem: str
+    answer: str
+    answer_source: str     # llm | code
+    outcome: str           # answered | clarify | cannot_answer | failed | file_error
+
+
+def detect_language(text: str) -> str:
+    """By script, in code. Romanised Hindi counts as 'en': the answer copies its script."""
+    counts = {lang: len(rx.findall(text)) for lang, rx in SCRIPTS.items()}
+    best = max(counts, key=counts.get)
+    return best if counts[best] else "en"
+
+
+def result_problem(result: Any) -> str:
+    """Why a result can't be right, or ''. Written as advice for the next try."""
+    empty = ("the result is empty. Check filter values against the profile (spelling, case, dates). "
+             "If nothing matches for real, return a dict with the count 0.")
+    if result is None or result == [] or result == {} or result == "":
+        return empty
+    if isinstance(result, dict):
+        if result.get("type") == "table":
+            rows = result["rows"]
+            if not rows:
+                return empty
+            numeric = [j for j in range(len(result["columns"]))
+                       if any(isinstance(r[j], (int, float)) for r in rows)]
+            blank = [result["columns"][j] for j in range(len(result["columns"]))
+                     if all(r[j] is None for r in rows)]
+            if blank and not numeric:
+                return f"these result columns are completely empty: {blank}"
+        elif all(v is None for v in result.values()):
+            return "every value in the result is empty (NaN)"
+        else:
+            for k, v in result.items():
+                if isinstance(v, dict) and v.get("type") == "table" and not v["rows"]:
+                    return f"'{k}' is empty. " + empty
+    if isinstance(result, str) and result.startswith("<"):
+        return "the result is a Python object, not data; put values or a DataFrame in `result`"
+    return ""
+
+
+def period_line(answer: str, result: Any, question: str, language: str) -> str:
+    """"Period used: ..." when the code chose the period and the answer doesn't give both dates.
+    Written by code from the result, so it is always exact. '' when the user named a year."""
+    if not isinstance(result, dict) or re.search(r"\b(19|20)\d\d\b", question.translate(DIGITS)):
+        return ""
+    if result.get("type") == "table":
+        cols, rows = result["columns"], result["rows"]
+        if not {"period_start", "period_end"} <= set(cols):
+            return ""
+        i, j = cols.index("period_start"), cols.index("period_end")
+        periods = {(str(r[i]), str(r[j])) for r in rows}
+        if len(periods) != 1:      # e.g. one period per row: the table shows them
+            return ""
+        start, end = periods.pop()
+    else:
+        start, end = str(result.get("period_start")), str(result.get("period_end"))
+    dates = [d[:10] for d in (start, end)]
+    if not all(re.fullmatch(r"\d{4}-\d\d-\d\d", d) for d in dates) or all(d in answer for d in dates):
+        return ""
+    return f"\n{TEXT['period'][language]}: {dates[0]} – {dates[1]}"
+
+
+class Agent:
+    def __init__(self, llm: LLM, store: Store, *, checkpointer: Any = None,
+                 run: Callable[..., SandboxResult] = run_code,
+                 describe: Callable[..., SandboxResult] = profile_file) -> None:
+        self.llm, self.store, self.run, self.describe = llm, store, run, describe
+        self.checkpointer = checkpointer
+        self.graph = self._build().compile(checkpointer=checkpointer)
+
+    def _build(self) -> StateGraph:
+        g = StateGraph(State)
+        for name in ("profile", "write_code", "check_code", "run_code", "check_result",
+                     "write_answer", "check_answer", "no_code", "give_up"):
+            g.add_node(name, getattr(self, f"_{name}"))
+        g.add_edge(START, "profile")
+        g.add_conditional_edges("profile", lambda s: "stop" if s.get("outcome") else "go",
+                                {"go": "write_code", "stop": END})
+        g.add_conditional_edges(
+            "write_code", lambda s: "code" if s["action"] == "code" else "no_code",
+            {"code": "check_code", "no_code": "no_code"})
+        for node, following in (("check_code", "run_code"), ("run_code", "check_result"),
+                                ("check_result", "write_answer")):
+            g.add_conditional_edges(node, self._after_step,
+                                    {"ok": following, "retry": "write_code", "give_up": "give_up"})
+        g.add_edge("write_answer", "check_answer")
+        g.add_conditional_edges("check_answer", lambda s: "done" if s.get("answer") else "rewrite",
+                                {"done": END, "rewrite": "write_answer"})
+        g.add_edge("no_code", END)
+        g.add_edge("give_up", END)
+        return g
+
+    # -- nodes -------------------------------------------------------------------------
+
+    def _profile(self, s: State) -> State:
+        path = Path(s["path"])
+        out: State = {"language": detect_language(s["question"]), "attempts": [], "rewrites": 0}
+        key = ""
+        if path.is_file():
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            key = cache_key("profile", [PROFILE_VERSION, digest, path.suffix, s["load_options"]])
+            if hit := self.store.cache_get(key):
+                return {**out, "profile": hit}
+        res = self.describe(path, load_options=s["load_options"])
+        if not res.ok:
+            return {**out, "outcome": "file_error", "answer_source": "code",
+                    "answer": f"I can't use this file: {res.error}"}
+        self.store.cache_set(key, res.result)
+        return {**out, "profile": res.result}
+
+    def _write_code(self, s: State) -> State:
+        data, model, cached = self.llm.ask(
+            prompts.code_messages(s["question"], s["profile"], s["attempts"]))
+        action = data.get("action")
+        code = data.get("code") if isinstance(data.get("code"), str) else ""
+        if action not in ("clarify", "cannot_answer"):
+            action = "code"
+        out: State = {"action": action, "code": code.strip(),
+                      "message": str(data.get("message") or ""),
+                      "assumptions": str(data.get("assumptions") or "")[:500]}
+        if action == "code":
+            attempt = {"code": out["code"], "status": "written", "error": "", "model": model,
+                       "cached": cached}
+            out["attempts"] = [*s["attempts"], attempt]
+        return out
+
+    def _check_code(self, s: State) -> State:
+        problems = check_code(s["code"]) if s["code"] else ["the reply had no code"]
+        return self._mark(s, "blocked" if problems else "checked", "; ".join(problems[:5]))
+
+    def _run_code(self, s: State) -> State:
+        res = self.run(s["path"], s["code"], load_options=s["load_options"])
+        return {**self._mark(s, res.status, res.error), "result": res.result}
+
+    def _check_result(self, s: State) -> State:
+        problem = result_problem(s["result"])
+        return self._mark(s, "bad_result" if problem else "ok", problem)
+
+    def _write_answer(self, s: State) -> State:
+        data, _, _ = self.llm.ask(
+            prompts.answer_messages(s["question"], s["assumptions"], s["result"],
+                                    LANGUAGES[s["language"]], s.get("draft", ""),
+                                    s.get("problem", "")),
+            max_tokens=1500, effort="low")
+        return {"draft": str(data.get("answer") or "").strip()}
+
+    def _check_answer(self, s: State) -> State:
+        problem = self._text_problem(s["draft"], s, prompts.result_view(s["result"]))
+        if not problem:
+            period = period_line(s["draft"], s["result"], s["question"], s["language"])
+            return {"answer": s["draft"] + period, "answer_source": "llm", "outcome": "answered",
+                    "problem": ""}
+        if s["rewrites"] < 1:
+            return {"rewrites": s["rewrites"] + 1, "problem": problem}
+        return {"answer": TEXT["result"][s["language"]], "answer_source": "code",
+                "outcome": "answered", "problem": problem}
+
+    def _no_code(self, s: State) -> State:
+        """clarify / cannot_answer: the message is checked too, since no code has run."""
+        columns = [c["name"] for c in s["profile"]["columns"]]
+        text, source = s["message"].strip(), "llm"
+        if self._text_problem(text, s, columns):
+            kind = "missing" if s["action"] == "cannot_answer" else "unclear"
+            text, source = TEXT[kind][s["language"]] + ", ".join(columns), "code"
+        return {"answer": text, "answer_source": source, "outcome": s["action"]}
+
+    def _give_up(self, s: State) -> State:
+        return {"answer": TEXT["failed"][s["language"]], "answer_source": "code",
+                "outcome": "failed", "result": None}
+
+    # -- helpers -----------------------------------------------------------------------
+
+    @staticmethod
+    def _mark(s: State, status: str, error: str) -> State:
+        last = {**s["attempts"][-1], "status": status, "error": error}
+        return {"attempts": [*s["attempts"][:-1], last]}
+
+    @staticmethod
+    def _after_step(s: State) -> str:
+        status = s["attempts"][-1]["status"]
+        if status in ("checked", "ok"):
+            return "ok"
+        if status in ("load_error", "crashed"):   # new code can't fix these
+            return "give_up"
+        return "retry" if len(s["attempts"]) < MAX_TRIES else "give_up"
+
+    @staticmethod
+    def _text_problem(text: str, s: State, evidence: Any) -> str:
+        if not text:
+            return "The answer was empty."
+        if bad := unsupported_numbers(text, evidence, s["question"]):
+            return (f"These numbers are not in the result: {', '.join(bad)}. Use only numbers from "
+                    "the result, and do not calculate new ones.")
+        if s["language"] != "en" and not SCRIPTS[s["language"]].search(text):
+            return f"The answer must be in {LANGUAGES[s['language']]}."
+        return ""
+
+    # -- entry point -------------------------------------------------------------------
+
+    def ask(self, path: str | Path, question: str, load_options: dict | None = None) -> dict:
+        """Answer one question. Returns a plain dict (also saved in the store)."""
+        started, qid = time.monotonic(), uuid.uuid4().hex
+        before = self.llm.meter
+        self.llm.meter = type(before)()     # tokens are counted per question
+        state: State = {"question": question.strip(), "path": str(path),
+                        "file_name": Path(path).name, "load_options": load_options or {}}
+        config = {"configurable": {"thread_id": qid}, "recursion_limit": 40}
+        extra = {"durability": "exit"} if self.checkpointer else {}   # one write, at the end
+        final = self.graph.invoke(state, config, **extra)
+        out = {
+            "_id": qid, "file": final["file_name"], "question": final["question"],
+            "language": final["language"], "outcome": final["outcome"],
+            "answer": final["answer"], "answer_source": final["answer_source"],
+            "rejected_answer": final.get("draft", "") if final.get("problem") else "",
+            "number_check": final.get("problem", ""), "rewrites": final["rewrites"],
+            "assumptions": final.get("assumptions", ""), "result": final.get("result"),
+            "attempts": final["attempts"], "tokens": self.llm.meter.to_dict(),
+            "seconds": round(time.monotonic() - started, 2),
+        }
+        self.store.save_question(out)
+        return out

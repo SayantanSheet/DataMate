@@ -1,7 +1,7 @@
 # DataMate
 
 An AI data analyst: ask questions about a CSV or Excel file in English, Hindi or Bengali.
-Work in progress. Phase 1 (loading, profiling and the sandbox) is done; see [docs/DESIGN.md](docs/DESIGN.md).
+Work in progress. Phases 1 (loading, profiling, sandbox) and 2 (the agent) are done; see [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Setup (Linux)
 
@@ -10,6 +10,9 @@ Work in progress. Phase 1 (loading, profiling and the sandbox) is done; see [doc
     source scripts/activate.sh
     python -m datamate doctor        # checks the sandbox
 
+    cp .env.example .env             # add your Groq key and MongoDB URI
+
+    python -m datamate ask "data/Sample - Superstore.csv" "Which category made the most profit in 2017?" --show-code
     python -m datamate profile "data/Sample - Superstore.csv"
     python -m datamate run "data/Sample - Superstore.csv" --code 'result = df["Profit"].sum()'
 

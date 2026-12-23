@@ -69,6 +69,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - Any failure -> `write_code` with the error, up to 3 tries in total. After that it says honestly that it failed and shows the last code.
 - `write_answer` (LLM): sees at most 20 result rows and answers in the user's language.
 - `check_numbers` (code): every number must match the result or the question, allowing for rounding, %, lakh/crore and Hindi/Bengali digits. One rewrite, then a plain answer built by code.
+- `check_answer` also rejects an answer in the wrong script. When the code chose the period ("last three months"), code adds the exact dates to the answer.
 - `clarify` and `cannot_answer` go straight to the end, with the reason and the available columns.
 - Memory: MongoDB checkpointer, one thread per session. Follow-ups see the last few questions and their code.
 - Models: `gpt-oss-120b`, then `qwen3.8-27b`, then `gpt-oss-20b`. Tokens are recorded per question and per model.
