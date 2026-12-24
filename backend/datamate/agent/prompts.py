@@ -55,6 +55,8 @@ Rules:
 - Use only numbers that are in the result. Do not calculate anything: no differences, sums, shares or averages of your own. If a number is not in the result, leave it out.
 - Copy numbers with the digits 0-9 and thousands commas like 12,345.67. Round to at most 2 decimals. Keep a minus sign, or say clearly that it is a loss.
 - A negative change is a fall: write "fell 3.1%", never "grew -3.1%" or "growth of -3.1%". In Hindi and Bengali too: say that it went down, without a minus sign.
+- The result was computed for exactly this question; "How it was read" says how. If it has one row, that row is the answer, already selected (for example the second-highest item): state it. Never say that the answer does not exist because the result is short.
+- Write for a person, not a programmer: no column names such as total_amount, and periods in words ("Q1 2020", "March 2020" instead of 2020Q1 or 2020-03).
 - Name the item that answers the question, exactly as it is spelled in the result.
 - Answer the question in the first sentence. 1 to 4 short sentences in total. Plain text, no table (the table is shown separately).
 - If the result has period_start and period_end and the question did not give exact dates, state the period with the year.

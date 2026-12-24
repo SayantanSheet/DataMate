@@ -92,6 +92,10 @@ def test_failure_types():
     assert check(n, "It is 5.", 5, lang="hi").type == "language"
     assert check(n, "It is 6.", 6, skill="date logic").type == "date logic"
     assert check(n, "Many.", 5).type == "answer text"
+    g = check([Winner("West", 5.0)], "There is no second region because the result contains only West with 5.",
+              table(["Region", "v"], ("West", 5.0)))
+    assert g.type == "answer text" and "denies" in g.reason
+    assert check([Number(11)], "For 11 rows the sex is not recorded.", 11).passed
 
 
 # --- runner --------------------------------------------------------------------------------------

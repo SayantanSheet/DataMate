@@ -7,6 +7,7 @@ when the table is right.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,14 @@ from .spec import Check, Items, Label, Number, Pairs, Question, Refuse, Winner
 WRONG_VALUE = {"filter": "wrong filter", "date logic": "date logic", "grouping": "wrong grouping",
                "ratio": "wrong ratio", "distinct count": "wrong count", "ranking": "wrong ranking",
                "total": "wrong total", "statistics": "wrong statistics"}
+
+# "There is no second-highest state because the result contains only New York": the right name
+# and number are in the text, but it denies the answer
+DENIAL = re.compile(
+    r"\bthere (?:is|was) no\b|\b(?:result|data|dataset|table|file)\b[^.]{0,30}"
+    r"\b(?:contains? only|only (?:contains?|includes?|shows?|has)|does not (?:contain|include|show))\b|"
+    r"\b(?:cannot|can't|could not) be (?:determined|calculated|answered|identified)\b|"
+    r"संभव नहीं|उपलब्ध नहीं|সম্ভব নয়|উপলব্ধ নয়", re.I)
 
 
 @dataclass(frozen=True)
@@ -208,6 +217,8 @@ def grade(q: Question, checks: Sequence[Check], out: dict) -> Grade:
     if q.lang in SCRIPTS and not SCRIPTS[q.lang].search(text):
         return Grade(False, "language", f"the answer is not in {q.lang}")
     problem = first_problem(checks, text, out["result"])
+    if checks and (denial := DENIAL.search(text)):
+        problem = f"the text denies that there is an answer: '{denial[0]}'"
     if not problem:
         return Grade(True)
     if "computed but not stated" in problem or not first_problem(

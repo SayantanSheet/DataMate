@@ -70,7 +70,7 @@ def worst_quarter_2015(d):
     s = year(d, 2015).groupby(d["Order Date"].dt.quarter)["Sales"].sum()
 
     def label(q):
-        return (f"Q{q}", f"{q}{('st', 'nd', 'rd', 'th')[q - 1]} quarter", ("first", "second", "third", "fourth")[q - 1] + " quarter",
+        return (f"Q{q}", f"2015Q{q}", f"{q}{('st', 'nd', 'rd', 'th')[q - 1]} quarter", ("first", "second", "third", "fourth")[q - 1] + " quarter",
                 f"quarter {q}")
     return [Winner(label(s.idxmin()), s.min(), tuple(label(q) for q in range(1, 5)))]
 

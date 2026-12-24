@@ -81,16 +81,15 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - **Recommended: Plotly JSON, built by our code, not by the LLM.** The LLM only suggests type, x and y; code validates these against the result table.
 - It is interactive, needs no plotting library in the sandbox, and the browser renders Hindi and Bengali text correctly. Matplotlib PNGs are static and need font setup for those scripts.
 
-## Evals
-- **Main file, 40 questions:** 28 English, 8 Hindi, 4 Bengali. Totals, filters, profit and margin, quantity, discount bands, loss-makers, year-over-year growth, last three months, shipping time, top-N per group.
-- **`train.csv`, 10 questions:** 7 English, 2 Hindi, 1 Bengali. Dates, growth, products and customers, plus profit questions it cannot answer; the right answer there is to say which column is missing. The language split here is my suggestion.
-- **A third dataset from another domain, 5-10 questions (Phase 3):** public, clearly licensed, never used for tuning. This is the real test that the agent generalises.
-- Some questions are asked on both files with the same year. The correct answers differ, so a memorised answer or a wrong date format fails.
-- **Guard against tuning:** prompts are tuned on 28 main questions only. The other 12 main questions and all 10 `train.csv` questions are held out. If I look at a held-out failure and change a prompt because of it, the report says so.
-- Prompts contain no Superstore column names; a test checks this.
-- Accuracy is reported separately for tuned, held-out, second-file and third-dataset questions, and per language. With 10 to 12 questions in a group, one answer moves the score by 8 to 10 points, so counts are shown next to percentages.
-- Reference answers come from hand-written pandas. Code compares values, not wording; no LLM judge.
-- Each run is pinned to one model, can resume after a quota stop, and does not count cached answers in time or tokens.
+## Evals (built in Phase 3)
+- **DEV, 40 questions** on the main file (28 English, 8 Hindi, 4 Bengali). Its failures may be studied, and prompts may be changed because of them.
+- **HELD-OUT, 18 questions:** 10 on `train.csv` (7 English, 2 Hindi, 1 Bengali) and 8 on Palmer Penguins (CC0; 6 English, 1 Hindi, 1 Bengali). Run once, at the end; the runner refuses a second run. No prompt is changed because of it.
+- **Written first:** all questions and references were committed before the first run (`06f5a5b`). They are hand-written pandas on data read without DataMate's loader, so a loader mistake shows up as a failure.
+- **Graded in code, no LLM judge:** whole numbers exactly, other numbers with a tolerance, names as a set or in order if the question asks for an order, and "the file can't answer this" where a column is missing. What counts is what the user sees: if a lock replaced the text by the table, the question fails as "lock rejection" even if the table is right.
+- **One pinned model per run.** When its quota is used up the runner waits and continues; it never changes the model silently. `--fallback` allows other models and marks their rows.
+- **Honest costs:** replies are cached by exact prompt; a reused reply counts with its original tokens and seconds. Waits for the rate limit are not part of the answer time.
+- **Limits:** with 40 questions one answer is 2.5 points, with 18 it is 5.6. The model is not fully deterministic, so a change of one or two questions may be noise. `train.csv` is the same shop with shifted dates, so it tests date formats and missing columns more than a new domain. Penguins is a famous dataset the model has probably seen, although its numbers must still come from executed code.
+- Prompts contain no column names of the test files; a test checks this for the shop files.
 
 ## Folders
 - `backend/datamate/`: `data/` (load, profile), `sandbox/` (AST check, bwrap, runner), `agent/` (graph, prompts, locks), `llm/`, `store.py`, `api/`, `cli.py`
