@@ -130,7 +130,7 @@ def test_unreadable_file_uses_no_llm(tmp_path):
 def test_the_llm_never_sees_the_whole_file(tmp_path):
     f = tmp_path / "big.csv"
     f.write_text("Name,Mail,V\n" + "".join(f"person-{i:04d},p{i}@mail.com,{i * 7919}\n" for i in range(1000)))
-    out, llm, _ = ask(f, "All?", code("result = df"), {"answer": "Here are the rows."})
+    out, llm, _ = ask(f, "All?", code("result = df"), {"answer": "The rows start with person-0000."})
     seen = "\n".join(m["content"] for p in llm.prompts for m in p)
     names = set(re.findall(r"person-\d{4}", seen))
     assert 0 < len(names) <= 30          # 3 sample rows, 3 examples, 20 result rows
@@ -236,3 +236,51 @@ def test_other_projects_databases_are_refused(name):
 def test_questions_are_json_serialisable(csv_file):
     out, _, _ = ask(csv_file, "Sales?", code(GOOD), {"answer": "West sold 40.5."})
     assert json.loads(json.dumps(out))["file"] == csv_file.name
+
+
+def test_contacts_in_result_rows_are_hidden_unless_asked_for(tmp_path):
+    f = tmp_path / "people.csv"
+    f.write_text("Name,Mail,Phone,Note,V\nAnn,ann@mail.com,9876543210,call +91 98765 43210,5\n"
+                 "Bo,bo@mail.com,9876543211,x,3\nCy,cy@mail.com,9876543212,x,2\nDi,di@mail.com,9876543213,x,1\n")
+    c = code("result = df.sort_values('V', ascending=False)")
+    out, llm, _ = ask(f, "Who has the highest V?", c, {"answer": "Ann, with 5."})
+    seen = "\n".join(m["content"] for p in llm.prompts for m in p)
+    assert "@mail.com" not in seen and "98765" not in seen and "[email hidden]" in seen
+    assert out["result"]["rows"][0][1] == "ann@mail.com"        # the user still sees their own table
+    assert out["rewrites"] == 0
+    # an address the LLM made up or remembered can't come back
+    for question, mail, phone in [("What is Ann's email?", True, False), ("Ann का फ़ोन नंबर?", False, True),
+                                  ("Ann এর ফোন?", False, True), ("How do I contact Ann?", True, True)]:
+        _, llm, _ = ask(f, question, c, {"answer": "Ann: ann@mail.com, अঅ."})
+        rows = llm.prompts[1][-1]["content"]
+        assert ("ann@mail.com" in rows, "9876543210" in rows) == (mail, phone), question
+        assert "ann@mail.com" not in "\n".join(m["content"] for m in llm.prompts[0])
+
+
+def test_contacts_in_error_messages_are_hidden(tmp_path):
+    f = tmp_path / "people.csv"
+    f.write_text("Mail,V\nann@mail.com,1\nbo@mail.com,2\n")
+    _, llm, _ = ask(f, "Sum?", code("result = float(df['Mail'].iloc[0])"), code("result = 3"), {"answer": "3"})
+    assert "could not convert" in llm.prompts[1][-1]["content"]
+    assert "@mail.com" not in llm.prompts[1][-1]["content"]
+
+
+SORTED = code("result = df.groupby('Region', as_index=False)['Sales'].sum().sort_values('Sales', ascending=False)")
+
+
+def test_missing_winner_is_rewritten_then_replaced_by_the_table(csv_file):
+    out, llm, _ = ask(csv_file, "Best region?", SORTED, {"answer": "The best one sold 40.5."},
+                      {"answer": "West sold 40.5."})
+    assert out["answer"] == "West sold 40.5." and out["rewrites"] == 1
+    assert "West" in llm.prompts[2][-1]["content"]
+    out, _, _ = ask(csv_file, "Best region?", SORTED, {"answer": "East is the best."}, {"answer": "East wins."})
+    assert out["answer_source"] == "code" and "East" not in out["answer"] and "West" in out["number_check"]
+
+
+def test_a_negative_change_is_never_called_growth(csv_file):
+    c = code("result = {'growth_percent': -3.2}")
+    out, llm, _ = ask(csv_file, "Growth?", c, {"answer": "Sales grew -3.2%."})
+    assert out["answer"] == "Sales fell 3.2%." and out["rewrites"] == 0       # fixed by code, no call
+    out, _, _ = ask(csv_file, "बिक्री कितनी बढ़ी?", c, {"answer": "बिक्री -3.2% बढ़ी।"},
+                    {"answer": "बिक्री 3.2% गिरी।"})
+    assert out["answer"] == "बिक्री 3.2% गिरी।" and out["rewrites"] == 1

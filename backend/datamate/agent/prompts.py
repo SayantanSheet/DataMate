@@ -6,10 +6,15 @@ Prompts are advice; the locks are in code: ast_check, the sandbox and numbers.py
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+
+from ..data.profiler import mask_contacts
 
 MAX_PROFILE_CHARS = 9000
 RESULT_ROWS = 20
+ASKS_EMAIL = re.compile(r"e-?mail|contact|ई-?मेल|संपर्क|सम्पर्क|ই-?মেইল|ইমেল|যোগাযোগ", re.I)
+ASKS_PHONE = re.compile(r"phone|mobile|contact|whatsapp|फ़?ोन|मोबाइल|संपर्क|सम्पर्क|ফোন|মোবাইল|যোগাযোগ", re.I)
 
 WRITE_CODE = """You are a careful data analyst. You answer a question about one table by writing pandas code.
 You see only the table's profile. Your code runs in a sandbox and its output is the only source of numbers.
@@ -48,7 +53,9 @@ Reply with one JSON object: {"answer": "..."}
 
 Rules:
 - Use only numbers that are in the result. Do not calculate anything: no differences, sums, shares or averages of your own. If a number is not in the result, leave it out.
-- Copy numbers with the digits 0-9 and thousands commas like 12,345.67. Round to at most 2 decimals. Keep a minus sign, or say clearly that it is a loss or a decrease.
+- Copy numbers with the digits 0-9 and thousands commas like 12,345.67. Round to at most 2 decimals. Keep a minus sign, or say clearly that it is a loss.
+- A negative change is a fall: write "fell 3.1%", never "grew -3.1%" or "growth of -3.1%". In Hindi and Bengali too: say that it went down, without a minus sign.
+- Name the item that answers the question, exactly as it is spelled in the result.
 - Answer the question in the first sentence. 1 to 4 short sentences in total. Plain text, no table (the table is shown separately).
 - If the result has period_start and period_end and the question did not give exact dates, state the period with the year.
 - Say which measure was used if the question left it open.
@@ -90,18 +97,24 @@ def profile_view(profile: dict) -> dict:
     return view
 
 
-def result_view(result: Any) -> Any:
-    """The result as the LLM sees it: at most 20 rows, numbers to 4 decimals."""
-    if isinstance(result, float):
-        return round(result, 4)
+def result_view(result: Any, question: str = "", column: str = "") -> Any:
+    """The result as the LLM sees it: at most 20 rows, numbers to 4 decimals, and no emails or
+    phone numbers unless the question asks for them."""
+    def mask(value: Any, name: str = "") -> Any:
+        return mask_contacts(value, name, emails=not ASKS_EMAIL.search(question),
+                             phones=not ASKS_PHONE.search(question))
+
     if isinstance(result, dict):
         if result.get("type") == "table":
-            return {**result, "rows": [[result_view(v) for v in r]
-                                       for r in result["rows"][:RESULT_ROWS]]}
-        return {k: result_view(v) for k, v in result.items()}
+            names = result["columns"]
+            return {**result, "columns": [mask(c) for c in names],
+                    "rows": [[result_view(v, question, c) for c, v in zip(names, r, strict=True)]
+                             for r in result["rows"][:RESULT_ROWS]]}
+        return {mask(k): result_view(v, question, k) for k, v in result.items()}
     if isinstance(result, list):
-        return [result_view(v) for v in result[:RESULT_ROWS]]
-    return result
+        return [result_view(v, question, column) for v in result[:RESULT_ROWS]]
+    result = mask(result, column)
+    return round(result, 4) if isinstance(result, float) else result
 
 
 def code_messages(question: str, profile: dict, attempts: list[dict]) -> list[dict]:
@@ -113,7 +126,7 @@ def code_messages(question: str, profile: dict, attempts: list[dict]) -> list[di
             {"role": "assistant", "content": json.dumps(
                 {"action": "code", "code": last["code"]}, ensure_ascii=False)},
             {"role": "user", "content":
-                f"That did not work ({last['status']}):\n{data_block(last['error'])}\n"
+                f"That did not work ({last['status']}):\n{data_block(mask_contacts(last['error']))}\n"
                 "Find the cause, fix it and reply with the full JSON object again."}]
     return messages
 
@@ -121,7 +134,7 @@ def code_messages(question: str, profile: dict, attempts: list[dict]) -> list[di
 def answer_messages(question: str, assumptions: str, result: Any, language: str,
                     rejected: str = "", problem: str = "") -> list[dict]:
     user = (f"Question: {question}\nHow it was read: {assumptions or '-'}\n"
-            f"Result of the analysis:\n{data_block(result_view(result))}")
+            f"Result of the analysis:\n{data_block(result_view(result, question))}")
     messages = [{"role": "system", "content": WRITE_ANSWER.replace("{language}", language)},
                 {"role": "user", "content": user}]
     if rejected:

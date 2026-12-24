@@ -25,10 +25,11 @@ from ..sandbox import SandboxResult, profile_file, run_code
 from ..sandbox.ast_check import check_code
 from ..store import Store, cache_key
 from . import prompts
+from .labels import bad_wording, fix_wording, missing_labels
 from .numbers import DIGITS, unsupported_numbers
 
 MAX_TRIES = 3
-PROFILE_VERSION = 1   # raise this when the profile format changes
+PROFILE_VERSION = 2   # raise this when the profile format changes
 
 LANGUAGES = {"en": "the language and script of the question", "hi": "Hindi (Devanagari script)",
              "bn": "Bengali (Bengali script)"}
@@ -210,10 +211,17 @@ class Agent:
                                     LANGUAGES[s["language"]], s.get("draft", ""),
                                     s.get("problem", "")),
             max_tokens=1500, effort="low")
-        return {"draft": str(data.get("answer") or "").strip()}
+        return {"draft": fix_wording(str(data.get("answer") or "").strip())}
 
     def _check_answer(self, s: State) -> State:
-        problem = self._text_problem(s["draft"], s, prompts.result_view(s["result"]))
+        view = prompts.result_view(s["result"], s["question"])
+        problem = self._text_problem(s["draft"], s, view)
+        if not problem and (missing := missing_labels(s["draft"], view, s["question"])):
+            problem = ("These names from the result are missing: " + "; ".join(missing)
+                       + ". They answer the question: write them exactly like this.")
+        if not problem and (clause := bad_wording(s["draft"])):
+            problem = (f'"{clause}" calls a negative change growth. Say that it went down, '
+                       "without a minus sign.")
         if not problem:
             period = period_line(s["draft"], s["result"], s["question"], s["language"])
             return {"answer": s["draft"] + period, "answer_source": "llm", "outcome": "answered",

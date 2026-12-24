@@ -15,8 +15,26 @@ SAMPLE_ROWS = 3
 MAX_CATEGORIES = 20
 MAX_CELL = 80
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-PHONE = re.compile(r"\+?[\d][\d\s().-]{7,}\d")
-PHONE_NAME = re.compile(r"phone|mobile|telephone|contact|whatsapp", re.I)
+PHONE = re.compile(r"\+?[\d(][\d\s().-]{7,}\d")
+PHONE_PLUS = re.compile(r"\+\d[\d\s().-]{7,}\d")       # +91 98765 43210, also inside a sentence
+PHONE_NAME = re.compile(r"phone|mobile|telephone|contact|whatsapp|फ़?ोन|मोबाइल|ফোন|মোবাইল", re.I)
+ISO_DATE = re.compile(r"\d{4}-\d\d-\d\d(T.*)?")
+HIDDEN = "hidden]"
+EMAIL_HIDDEN, PHONE_HIDDEN = f"[email {HIDDEN}", f"[phone {HIDDEN}"
+
+
+def mask_contacts(value: Any, column: str = "", *, emails: bool = True, phones: bool = True) -> Any:
+    """Hide emails and phone numbers. A number without "+" counts as a phone number only in a
+    column that is named like one: elsewhere it may be an order number."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        is_phone = phones and PHONE_NAME.search(column) and 1e7 <= abs(value) < 1e15
+        return PHONE_HIDDEN if is_phone and value == int(value) else value
+    text = EMAIL.sub(EMAIL_HIDDEN, value) if emails else value
+    if phones and not ISO_DATE.fullmatch(text):
+        text = (PHONE if PHONE_NAME.search(column) else PHONE_PLUS).sub(PHONE_HIDDEN, text)
+    return text
 
 
 def safe_cell(value: Any, column: str = "") -> Any:
@@ -28,10 +46,8 @@ def safe_cell(value: Any, column: str = "") -> Any:
     if hasattr(value, "item"):
         value = value.item()
     if isinstance(value, (bool, int, float)):
-        return value
-    text = EMAIL.sub("<email>", str(value))
-    if PHONE.fullmatch(text) and (text.startswith("+") or PHONE_NAME.search(column)):
-        text = "<phone>"
+        return mask_contacts(value, column)
+    text = mask_contacts(str(value), column)
     return text if len(text) <= MAX_CELL else text[:MAX_CELL - 1] + "…"
 
 
