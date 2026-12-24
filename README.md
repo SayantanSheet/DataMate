@@ -26,5 +26,7 @@ The datasets are not in this repository. Download them from Kaggle into `data/`:
   saved as `data/Sample - Superstore.csv`. It has no clear licence, so it must not be redistributed.
 - Second: [rohitsahoo/sales-forecasting](https://www.kaggle.com/datasets/rohitsahoo/sales-forecasting),
   saved as `data/train.csv`. Kaggle lists it as GPL 2.
+- Third, only for the held-out eval: [Palmer Penguins](https://github.com/allisonhorst/palmerpenguins), CC0 (public domain):
+  `curl -L -o data/penguins.csv https://raw.githubusercontent.com/allisonhorst/palmerpenguins/main/inst/extdata/penguins.csv`
 
 Tests that need these files are skipped when they are missing.
