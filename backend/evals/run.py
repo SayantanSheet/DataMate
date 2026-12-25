@@ -58,7 +58,8 @@ class EvalLLM(LLM):
 
     def ask(self, messages: list[dict], **kw: Any) -> tuple[dict, str, bool]:
         # the key holds the first model only: a fallback reply is never reused as if it were pinned
-        file = self.folder / (cache_key("eval", [self.models[0], messages, kw])[5:] + ".json")
+        named = {k: v for k, v in kw.items() if (k, v) != ("temperature", 0)}     # 0 is the default
+        file = self.folder / (cache_key("eval", [self.models[0], messages, named])[5:] + ".json")
         if file.exists():
             hit = json.loads(file.read_text("utf-8"))
             self.meter.add(hit["model"], hit["prompt"], hit["completion"])

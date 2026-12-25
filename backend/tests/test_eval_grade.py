@@ -153,6 +153,12 @@ def test_run_stops_at_the_quota_and_resumes(small):
     assert [r["tokens"] for r in again] == [220, 220] and [r["reused"] for r in again] == [2, 2]
 
 
+def test_the_default_temperature_does_not_change_the_cache_key(tmp_path):
+    llm, ask = Api(tmp_path, [{"x": 1}, {"x": 2}]), [{"role": "user", "content": "q"}]
+    assert llm.ask(ask)[2] is False and llm.ask(ask, temperature=0.0)[2] is True
+    assert llm.ask(ask, temperature=0.3)[0] == {"x": 2}
+
+
 def test_a_run_never_mixes_versions(small, monkeypatch):
     go(small, list(REPLIES))
     monkeypatch.setattr(runner, "code_version", lambda: "other")
