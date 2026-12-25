@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .calendar_order import calendar_keys
+
 TYPES = ("line", "bar", "scatter")
 MAX_BARS, MAX_POINTS, MAX_COLORS, MAX_SCATTER_COLORS = 25, 200, 8, 3
 MAX_LABEL = 38
@@ -176,7 +178,7 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
                 "marker": {"color": paint[n], "cornerradius": 4},
                 "text": [compact(v, percent) if v is not None else "" for v in values]
                 if len(xs) <= 12 and (flat or len(names) == 1) else None,
-                "textposition": "outside", "cliponaxis": False, "textfont": {"color": TEXT}})
+                "textposition": "outside", "cliponaxis": False, "constraintext": "none", "textangle": 0, "textfont": {"color": TEXT}})
         name_axis |= {"tickvals": list(range(len(places))), "ticktext": labels, "zeroline": False}
         if flat:
             name_axis["autorange"] = "reversed"
@@ -187,8 +189,10 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
         is_text = kind == "line" and not is_date and not all(map(_is_number, xs))
         for n in names:
             points = [(a, b) for a, b, g in zip(xs, ys, groups, strict=True) if g == n]
-            if kind == "line" and not (is_text and not all(re.match(r"\d{4}", str(a)) for a, _ in points)):
-                points.sort(key=lambda p: p[0])       # month names keep the order of the table
+            if kind == "line":
+                keys = calendar_keys([a for a, _ in points]) if is_text else None
+                at = dict(zip([a for a, _ in points], keys, strict=True)) if keys else {}
+                points.sort(key=lambda p, at=at: at.get(p[0], p[0]))
             values = [b for _, b in points]
             trace = {"type": "scatter", "name": _text(n), "x": [a if _is_number(a) else _text(a) for a, _ in points],
                      "y": values, "mode": "markers" if kind == "scatter" else "lines+markers",
@@ -204,6 +208,11 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
                                    for i, v in enumerate(values)]}
             data.append(trace)
         whole = all(isinstance(v, int) for v in xs)
+        if is_text:      # the axis order must not depend on which series is drawn first
+            order = calendar_keys(xs)
+            ranked = sorted(zip(order or xs, xs, strict=True))
+            name_axis |= {"categoryorder": "array",
+                          "categoryarray": list(dict.fromkeys(_text(v) for _, v in ranked))}
         name_axis["type"] = "date" if is_date else "category" if is_text else "linear"
         if is_date and len(set(xs)) <= 12:
             name_axis |= {"tickvals": sorted(set(xs)),

@@ -26,12 +26,14 @@ from ..sandbox import SandboxResult, profile_file, run_code
 from ..sandbox.ast_check import check_code
 from ..store import Store, cache_key
 from . import prompts
+from .calendar_order import in_calendar_order
 from .charts import check_chart
 from .indian import add_lakh
 from .labels import bad_wording, drop_currency, fix_wording, missing_labels
 from .numbers import DIGITS, _collect, unsupported_numbers
 
 MAX_TRIES = 3
+RETRY_TEMPERATURE = 0.3   # per failed try: at 0 a model may repeat the same mistake
 MAX_HISTORY = 4       # earlier turns the LLM sees
 HISTORY_ROWS = 5
 PROFILE_VERSION = 2   # raise this when the profile format changes
@@ -203,7 +205,8 @@ class Agent:
 
     def _write_code(self, s: State) -> State:
         data, model, cached = self.llm.ask(
-            prompts.code_messages(s["question"], s["profile"], s["attempts"], s["history"]))
+            prompts.code_messages(s["question"], s["profile"], s["attempts"], s["history"]),
+            temperature=RETRY_TEMPERATURE * len(s["attempts"]))
         action = data.get("action")
         code = data.get("code") if isinstance(data.get("code"), str) else ""
         if action not in ("clarify", "cannot_answer"):
@@ -224,7 +227,7 @@ class Agent:
 
     def _run_code(self, s: State) -> State:
         res = self.run(s["path"], s["code"], load_options=s["load_options"])
-        return {**self._mark(s, res.status, res.error), "result": res.result}
+        return {**self._mark(s, res.status, res.error), "result": in_calendar_order(res.result)}
 
     def _check_result(self, s: State) -> State:
         problem = result_problem(s["result"])

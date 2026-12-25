@@ -66,7 +66,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - `profile` (code): schema, 3 sample rows, stats, and distinct values of small columns. Cached per file.
 - `write_code` (LLM): returns JSON with one of `code`, `clarify` or `cannot_answer`, plus assumptions and, in a conversation, the follow-up written out as a full question.
 - `check_code` (AST) -> `run_code` (sandbox) -> `check_result` (code): empty result, NaN, wrong shape, filter values that don't exist.
-- Any failure -> `write_code` with the error, up to 3 tries in total. After that it says honestly that it failed and shows the last code.
+- Any failure -> `write_code` with the error, up to 3 tries in total. A retry sees the failing line, is told if it repeated the same code, and uses a higher temperature. After that it says honestly that it failed and shows the last code.
 - `write_answer` (LLM): sees at most 20 result rows, answers in the user's language and may propose a chart.
 - `check_numbers` (code): every number must match the result or the question, allowing for rounding, %, lakh/crore and Hindi/Bengali digits. One rewrite, then a plain answer built by code.
 - `check_answer` also rejects an answer in the wrong script. When the code chose the period ("last three months"), code adds the exact dates to the answer.
@@ -83,6 +83,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 ## Charts (built in Phase 4)
 - **Plotly figures as JSON, built by our code, not by the LLM** (`agent/charts.py`). The LLM proposes type (line, bar, scatter), x, y and an optional colour, in the same reply as the answer, because only then are the real result columns known.
 - Code checks the proposal: the columns exist in one result table, y is a number, x fits the type, no repeated or empty names, 2 to 25 bars, 3 or more ordered points for a line, few colours, table not cut off. A bad proposal is dropped; the answer is not affected.
+- Rows sorted by month, quarter or weekday name as text are put in calendar order by code; otherwise April comes first and the line shows a false trend.
 - Every drawn value comes from the result table. Cell text is escaped, because Plotly reads some HTML.
 - The web app will draw the same JSON. For the CLI, kaleido saves a PNG with the installed Chrome: its own sandbox on, extensions off, network pointed at a dead proxy, no MathJax download. Without Chrome the answer still comes, with a note.
 - Hindi and Bengali need the Noto Sans fonts (`fonts-noto-core` on Ubuntu).

@@ -159,8 +159,23 @@ def code_messages(question: str, profile: dict, attempts: list[dict],
                 {"action": "code", "code": last["code"]}, ensure_ascii=False)},
             {"role": "user", "content":
                 f"That did not work ({last['status']}):\n{data_block(mask_contacts(last['error']))}\n"
+                f"{_failing_line(last)}{_repeated(attempts)}"
                 "Find the cause, fix it and reply with the full JSON object again."}]
     return messages
+
+
+def _failing_line(attempt: dict) -> str:
+    m, lines = re.match(r"line (\d+):", attempt["error"]), attempt["code"].splitlines()
+    if not m or not 1 <= int(m[1]) <= len(lines):
+        return ""
+    return f"The line that failed: {lines[int(m[1]) - 1].strip()[:300]}\n"
+
+
+def _repeated(attempts: list[dict]) -> str:
+    if attempts[-1]["code"] not in [a["code"] for a in attempts[:-1]]:
+        return ""
+    return ("You sent exactly the same code as before, so it failed in the same way. "
+            "Change the failing line or solve it in a different way.\n")
 
 
 def answer_messages(question: str, assumptions: str, result: Any, language: str,

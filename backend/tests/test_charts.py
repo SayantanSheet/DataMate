@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 
+from datamate.agent.calendar_order import in_calendar_order
 from datamate.agent.charts import build_figure, check_chart, compact, save_png
 
 
@@ -109,3 +110,24 @@ def test_a_missing_chrome_does_not_break_the_answer(tmp_path, monkeypatch):
         raise RuntimeError("Browser not found")
     monkeypatch.setattr(kaleido, "write_fig_sync", no)
     assert "Browser not found" in save_png(build_figure(spec(), REGIONS), tmp_path / "a.png")
+
+
+def test_months_are_drawn_and_listed_in_calendar_order():
+    by_name = table(["month_name", "Sales"], ("April", 4.0), ("February", 2.0), ("January", 1.0), ("March", 3.0))
+    fig = build_figure(spec("line", "month_name"), by_name)
+    assert fig["data"][0]["x"] == ["January", "February", "March", "April"] and fig["data"][0]["y"] == [1, 2, 3, 4]
+    assert fig["layout"]["xaxis"]["categoryarray"] == ["January", "February", "March", "April"]
+    assert [r[1] for r in in_calendar_order({"t": by_name})["t"]["rows"]] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("names,expected", [
+    (["Friday", "Monday", "Sunday"], ["Monday", "Friday", "Sunday"]),
+    (["Apr 2017", "Dec 2016", "Jan 2017"], ["Dec 2016", "Jan 2017", "Apr 2017"]),
+    (["Q1 2018", "Q2 2017", "Q3 2017"], ["Q2 2017", "Q3 2017", "Q1 2018"]),
+    (["November", "April", "June"], ["November", "April", "June"]),       # sorted by value: untouched
+    (["April", "Marchand", "Zoe"], ["April", "Marchand", "Zoe"]),          # not only months
+    (["April", "Friday", "March"], ["April", "Friday", "March"]),          # mixed kinds
+])
+def test_calendar_order(names, expected):
+    rows = table(["n", "v"], *[(n, 1.0) for n in names])
+    assert [r[0] for r in in_calendar_order(rows)["rows"]] == expected

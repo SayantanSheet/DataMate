@@ -289,3 +289,20 @@ def test_a_negative_change_is_never_called_growth(csv_file):
     out, _, _ = ask(csv_file, "बिक्री कितनी बढ़ी?", c, {"answer": "बिक्री -3.2% बढ़ी।"},
                     {"answer": "बिक्री 3.2% गिरी।"})
     assert out["answer"] == "बिक्री 3.2% गिरी।" and out["rewrites"] == 1
+
+
+def test_a_retry_shows_the_failing_line_and_is_not_a_repetition(csv_file):
+    class Recorder(FakeLLM):
+        temperatures = []
+
+        def ask(self, messages, **kw):
+            self.temperatures.append(kw.get("temperature"))
+            return super().ask(messages, **kw)
+    bad = "x = df[['Sales']]\nresult = x.sort_values('month')"
+    llm = Recorder(code(bad), code(bad), code(GOOD), {"answer": "West sold 40.5."})
+    out = Agent(llm, MemoryStore()).ask(csv_file, "Sales?")
+    assert out["outcome"] == "answered" and len(out["attempts"]) == 3
+    second, third = (llm.prompts[i][-1]["content"] for i in (1, 2))
+    assert "The line that failed: result = x.sort_values('month')" in second
+    assert "exactly the same code" not in second and "exactly the same code" in third
+    assert llm.temperatures[:3] == [0, 0.3, 0.6]
