@@ -55,7 +55,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - **Recommended: AST check, then bubblewrap, then limits.** The AST check gives early feedback; bubblewrap is the real wall. If bubblewrap is missing, DataMate refuses to run code.
 - I tested it here: network unreachable, `/home` and `/workspace` invisible, data read-only, 26 ms start for plain Python. A memory bomb and an endless loop were both killed with nothing left running.
 - Limits: 10 s wall time, CPU and memory rlimits, a cgroup cap on memory and process count where systemd offers it, a cap on output size, and a minimal environment for the whole chain, including bubblewrap itself: `--clearenv` alone is not enough, because `/proc/1/environ` shows what bubblewrap was started with.
-- Allowed imports: pandas, numpy, math, datetime, statistics. No chart library is needed, because our own code builds the charts.
+- Allowed imports: pandas, numpy, math, datetime, statistics. Python itself may also load `time` and `_strptime` when a date is formatted; the generated code can't import them. No chart library is needed, because our own code builds the charts.
 - Blocked names: os, sys, subprocess, socket, shutil, pathlib, importlib, ctypes, pickle, open, eval, exec, compile, `__import__`, globals, locals, vars, getattr/setattr/delattr, and any attribute starting with `_`. Also blocked: `str.format`, `df.eval`/`query`, and pandas/numpy file readers and writers.
 - The code gets a DataFrame copy called `df` and can write only to one temporary output folder.
 - **If bubblewrap can't be used:** DataMate refuses to run generated code. The AST check and rlimits alone don't stop file reads or network access, so there is no silent weaker mode. Fix: `sudo apt install bubblewrap`.

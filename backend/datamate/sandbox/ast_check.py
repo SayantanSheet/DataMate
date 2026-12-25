@@ -11,6 +11,9 @@ import builtins
 
 MAX_CODE_CHARS = 20_000
 ALLOWED_IMPORTS = frozenset({"pandas", "numpy", "math", "datetime", "statistics"})
+# Imported by Python itself when a date is formatted or parsed (date.strftime, datetime.strptime).
+# `import time` written in the code stays blocked, here and by the import guard in child.py.
+INTERNAL_IMPORTS = frozenset({"time", "_strptime"})
 
 SAFE_BUILTINS = frozenset("""
     abs all any bool dict divmod enumerate filter float format frozenset int isinstance iter

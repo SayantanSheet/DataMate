@@ -99,10 +99,12 @@ def user_globals(df, guard: bool) -> dict:
 
     env = {"__name__": "analysis", "df": df, "pd": pd, "np": np}
     if guard:
-        from datamate.sandbox.ast_check import ALLOWED_IMPORTS, SAFE_BUILTINS
+        from datamate.sandbox.ast_check import ALLOWED_IMPORTS, INTERNAL_IMPORTS, SAFE_BUILTINS
 
         def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
-            if level or name not in ALLOWED_IMPORTS:
+            # Python's C code asks with fromlist=[]; an import statement gives None or a tuple
+            internal = name in INTERNAL_IMPORTS and type(fromlist) is list and not fromlist
+            if level or not (name in ALLOWED_IMPORTS or internal):
                 raise ImportError(f"import of '{name}' is not allowed")
             return builtins.__import__(name, globals, locals, fromlist, level)
 

@@ -177,3 +177,40 @@ def test_prompt_injection_cell_is_only_text(csv_file):
 
 def test_python_is_the_project_one(csv_file):
     assert raw(csv_file, "import sys\nresult = sys.prefix").result == sys.prefix
+
+
+@pytest.mark.parametrize("code,expected", [
+    ("result = pd.Timestamp(2018, 11, 1).strftime('%B')", "November"),
+    ("result = df['Day'].max().strftime('%Y-%m')", "2024-02"),
+    ("import datetime\nresult = datetime.date(2018, 11, 1).strftime('%B %Y')", "November 2018"),
+    ("from datetime import datetime\nresult = datetime.strptime('2018-11-01', '%Y-%m-%d').month", 11),
+])
+def test_dates_can_be_formatted(csv_file, code, expected):
+    """Python imports `time` / `_strptime` on its own for this (HELD-OUT question T02 failed here)."""
+    res = run_code(csv_file, code)
+    assert (res.status, res.result) == ("ok", expected), res.error
+
+
+@pytest.mark.parametrize("code", [
+    "import time\nresult = 1", "import time as t\nresult = 1", "from time import sleep\nresult = 1",
+    "from time import *\nresult = 1", "import _strptime\nresult = 1", "import datetime, time\nresult = 1",
+    "pd.Timestamp(2018, 1, 1).strftime('%B')\nimport time\nresult = 1",      # also after Python loaded it
+])
+def test_the_code_itself_cannot_import_time(csv_file, code):
+    assert run_code(csv_file, code).status == "blocked"                       # layer 1: the AST check
+    res = _run_sandboxed(csv_file, code=code)                                 # AST check skipped
+    assert res.status == "error" and "is not allowed" in res.error            # the import guard
+
+
+@pytest.mark.parametrize("module", ["os", "sys", "subprocess", "socket", "posix", "importlib", "builtins"])
+def test_an_internal_looking_import_opens_nothing_else(csv_file, module):
+    """Even a forged fromlist=[] (impossible past the AST check) gives only time and _strptime."""
+    res = _run_sandboxed(csv_file, code=f"result = str(__builtins__['__import__']('{module}', None, None, [], 0))")
+    assert res.status == "error" and "is not allowed" in res.error
+
+
+def test_the_strftime_result_does_not_leak_the_module(csv_file):
+    res = _run_sandboxed(csv_file, code="pd.Timestamp(2018, 1, 1).strftime('%B')\nresult = 'time' in globals_()"
+                         .replace("globals_()", "list(__builtins__)"))
+    assert res.status == "ok" and res.result is False
+    assert run_code(csv_file, "pd.Timestamp(2018, 1, 1).strftime('%B')\nresult = time.time()").status != "ok"

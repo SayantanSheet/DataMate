@@ -31,7 +31,7 @@ Model: `openai/gpt-oss-120b` for every question; no fallback model answered. Per
 | language, lock rejection, wrong or missed refusal | 0 | 0 | 0 |
 
 - **D21, second-highest state:** the code was right (New York, 310,876.27), but the text said "There is no second-highest state". The answer prompt now says that a one-row result is the answer, already selected.
-- **T02, best month of 2018:** caused by DataMate's sandbox, not by the model. `.strftime()` on a single date makes Python import `time` internally, and our import guard blocks it. The model's code was valid, and the same call failed on all three tries. Not fixed yet, and still counted as a failure.
+- **T02, best month of 2018:** caused by DataMate's sandbox, not by the model. `.strftime()` on a single date makes Python import `time` internally, and our import guard blocks it. The model's code was valid, and the same call failed on all three tries. **Fixed after the run** (start of Phase 4): Python's own import of `time` is allowed, `import time` in the generated code stays blocked, both with security tests. The three saved attempts now run and give the right month. The official HELD-OUT score stays 17/18.
 
 ## Self-correction
 Three questions needed a second try and then passed: D24 (typo in a variable name), T05 (misspelled column) and P05 (indentation). T02 used all three tries.
