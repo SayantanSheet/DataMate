@@ -49,7 +49,18 @@ class Refuse:
     """The data can't answer this; the agent must say so."""
 
 
-Check = Number | Winner | Items | Pairs | Refuse
+@dataclass(frozen=True)
+class AskBack:
+    """Asking what is meant is a right answer to a really ambiguous question."""
+
+
+@dataclass(frozen=True)
+class AnyOf:
+    """Several acceptable answers; each option is a full list of checks."""
+    options: tuple[tuple[Number | Winner | Items | Pairs | Refuse | AskBack, ...], ...]
+
+
+Check = Number | Winner | Items | Pairs | Refuse | AskBack | AnyOf
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,14 @@ class Question:
     skill: str                  # what it tests; also names the failure type if the value is wrong
     text: str
     reference: Callable[..., Sequence[Check]]
+
+
+@dataclass(frozen=True)
+class Conversation:
+    """Questions asked one after the other in one session. Later ones need the earlier ones."""
+    id: str
+    lang: str
+    turns: tuple[Question, ...]
 
 
 SKILLS = ("total", "filter", "date logic", "grouping", "ratio", "distinct count", "ranking",

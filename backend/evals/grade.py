@@ -16,7 +16,7 @@ from datamate.agent.graph import SCRIPTS
 from datamate.agent.labels import normalise, position
 from datamate.agent.numbers import LOSS_WORDS, Found, find_numbers
 
-from .spec import Check, Items, Label, Number, Pairs, Question, Refuse, Winner
+from .spec import AnyOf, AskBack, Check, Items, Label, Number, Pairs, Question, Refuse, Winner
 
 WRONG_VALUE = {"filter": "wrong filter", "date logic": "date logic", "grouping": "wrong grouping",
                "ratio": "wrong ratio", "distinct count": "wrong count", "ranking": "wrong ranking",
@@ -198,7 +198,12 @@ def result_as_text(result: Any) -> str:
 # --- one question --------------------------------------------------------------------------------
 
 def grade(q: Question, checks: Sequence[Check], out: dict) -> Grade:
+    if any(isinstance(c, AnyOf) for c in checks):
+        grades = [grade(q, option, out) for c in checks for option in c.options]
+        return next((g for g in grades if g.passed), grades[0])
     outcome, text = out["outcome"], out["answer"]
+    if any(isinstance(c, AskBack) for c in checks):
+        return Grade(outcome == "clarify", "" if outcome == "clarify" else "did not ask back")
     if any(isinstance(c, Refuse) for c in checks):
         if outcome != "cannot_answer":
             return Grade(False, "missed refusal", f"the data can't answer this, but the outcome was '{outcome}'")

@@ -1,13 +1,14 @@
 """The eval questions and their references: counts, languages, no ties, exact data files."""
 
 import collections
+import hashlib
 
 import pytest
 
 from datamate.agent.graph import detect_language
-from evals import questions_dev, questions_heldout
+from evals import questions_dev, questions_followup, questions_heldout, questions_v2
 from evals.datasets import SHA256, frame, path_of, sha256_of
-from evals.spec import SKILLS, Items, Refuse, Winner
+from evals.spec import SKILLS, AnyOf, Items, Refuse, Winner
 
 SETS = {"superstore": questions_dev.QUESTIONS, **questions_heldout.SETS}
 
@@ -39,3 +40,36 @@ def test_references(name):
                     assert len(set(c.values)) == len(c.values), q.id
             if isinstance(c, Winner) and c.among:
                 assert c.label in c.among, q.id
+
+
+def test_followup_cases():
+    cases = questions_followup.CONVERSATIONS
+    assert len(cases) == 6 and {c.lang for c in cases} == {"en", "hi", "bn"}
+    if not path_of("superstore").exists():
+        pytest.skip("the main file is not downloaded")
+    for c in cases:
+        assert 2 <= len(c.turns) <= 3
+        assert [t.id for t in c.turns] == [f"{c.id}.{i + 1}" for i in range(len(c.turns))]
+        assert all(t.reference(frame("superstore")) and t.lang == c.lang for t in c.turns)
+
+
+def test_v2_data_is_always_the_same_file(monkeypatch, tmp_path):
+    from evals import datasets, make_v2_data
+    data = make_v2_data.as_csv()
+    assert hashlib.sha256(data).hexdigest() == SHA256["brindlewick"]
+    (tmp_path / "brindlewick.csv").write_bytes(data)
+    monkeypatch.setattr(datasets, "DATA", tmp_path)
+    datasets.frame.cache_clear()
+    try:
+        d = datasets.frame("brindlewick")
+        assert len(d) == 2453 and len(questions_v2.QUESTIONS) == 20
+        langs = collections.Counter(q.lang for q in questions_v2.QUESTIONS)
+        assert langs == {"en": 15, "hi": 3, "bn": 2}
+        for q in questions_v2.QUESTIONS:
+            assert detect_language(q.text) == q.lang and q.skill in SKILLS, q.id
+            checks = q.reference(d)
+            flat = [c for x in checks for c in (sum(x.options, ()) if isinstance(x, AnyOf) else (x,))]
+            assert flat, q.id
+            assert any(isinstance(c, Refuse) for c in flat) == (q.skill == "missing column"), q.id
+    finally:
+        datasets.frame.cache_clear()
