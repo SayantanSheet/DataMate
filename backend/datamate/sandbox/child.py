@@ -145,9 +145,12 @@ def main() -> None:
     set_limits(req["limits"])
     sys.path.insert(0, "/app")
     try:
-        from datamate.data.loader import LoadError, LoadOptions, load
+        from datamate.data.loader import LoadError, LoadOptions, load, sheet_names
         try:
-            df, info = load(req["data"], LoadOptions(**req["load_options"]))
+            if req["mode"] == "sheets":
+                df, info = None, sheet_names(req["data"])
+            else:
+                df, info = load(req["data"], LoadOptions(**req["load_options"]))
         except LoadError as e:
             out = {"status": "load_error", "error": str(e)}
         except MemoryError:
@@ -156,7 +159,9 @@ def main() -> None:
             out = {"status": "load_error",
                    "error": f"can't read this file ({type(e).__name__}: {str(e)[:200]})"}
         else:
-            if req["mode"] == "profile":
+            if req["mode"] == "sheets":
+                out = {"status": "ok", "result": info}
+            elif req["mode"] == "profile":
                 from datamate.data.profiler import profile
                 out = {"status": "ok", "result": profile(df) | {"load": info.to_dict()}}
             else:

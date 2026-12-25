@@ -6,13 +6,15 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .run import add_grade, questions_of, read_rows
+from .run import SETS, add_grade, questions_of, read_rows
+from .spec import Conversation
 
 LANGS = {"en": "English", "hi": "Hindi", "hi-latin": "Hindi", "bn": "Bengali"}
 
 
 def graded(file: Path) -> list[dict]:
-    questions = {q.id: (d, q) for q_set in ("dev", "heldout") for d, q in questions_of(q_set)}
+    questions = {t.id: (d, t) for name in SETS for d, q in questions_of(name)
+                 for t in (q.turns if isinstance(q, Conversation) else [q])}
     return [add_grade(r, *questions[r["id"]]) for r in read_rows(file)]
 
 
@@ -36,6 +38,12 @@ def is_fallback(r: dict) -> bool:
     return any(m != r["pinned"] for m in r["models"])
 
 
+def cases(rows: list[dict]) -> list[dict]:
+    """Conversations as one row each: right only if every turn is right."""
+    return [{"passed": all(r["passed"] for r in turns)}
+            for turns in split([r for r in rows if "case" in r], lambda r: r["case"]).values()]
+
+
 def summary(runs: dict[str, list[dict]]) -> list[str]:
     head = list(runs)
     lines = ["| | " + " | ".join(head) + " |", "|---" * (len(head) + 1) + "|"]
@@ -43,7 +51,12 @@ def summary(runs: dict[str, list[dict]]) -> list[str]:
     def line(name: str, cell) -> None:
         lines.append(f"| {name} | " + " | ".join(cell(r) for r in runs.values()) + " |")
 
-    line("**Accuracy**", lambda r: f"**{score(r)}**")
+    if any("case" in q for r in runs.values() for q in r):
+        line("**Single questions**", lambda r: f"**{score([q for q in r if 'case' not in q])}**")
+        line("**Follow-up conversations, every turn right**", lambda r: f"**{score(cases(r))}**")
+        line("Follow-up turns", lambda r: score([q for q in r if "case" in q]))
+    else:
+        line("**Accuracy**", lambda r: f"**{score(r)}**")
     for lang in ("English", "Hindi", "Bengali"):
         line(lang, lambda r, x=lang: score([q for q in r if LANGS[q["lang"]] == x]))
     if len({q["dataset"] for r in runs.values() for q in r}) > 1:
@@ -57,6 +70,7 @@ def summary(runs: dict[str, list[dict]]) -> list[str]:
          lambda r: str(sum(q["output"]["rewrites"] > 0 for q in r)))
     line("Average tokens per question", lambda r: f"{mean(r, 'tokens'):,.0f}")
     line("Average time per question, without rate-limit waits", lambda r: f"{mean(r, 'seconds'):.1f} s")
+    line("Answers with a chart", lambda r: str(sum(bool(q["output"].get("chart")) for q in r)))
     line("Model", lambda r: ", ".join(sorted({q["pinned"] for q in r})))
     line("Answered by a fallback model", lambda r: str(sum(map(is_fallback, r))))
     return lines

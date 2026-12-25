@@ -150,9 +150,10 @@ def test_injection_text_stays_inside_the_data_block(tmp_path):
 
 def test_prompts_do_not_name_dataset_columns():
     """Otherwise the eval would measure tuning, not skill."""
-    text = prompts.WRITE_CODE + prompts.WRITE_ANSWER
+    text = prompts.WRITE_CODE + prompts.WRITE_ANSWER + prompts.FOLLOW_UP
     for name in ("Superstore", "Order Date", "Ship Date", "Ship Mode", "Segment", "Sub-Category",
-                 "Product Name", "Customer", "Postal", "Technology", "Furniture", "Sales", "Profit"):
+                 "Product Name", "Customer", "Postal", "Technology", "Furniture", "Sales", "Profit", "West",
+                 "species", "island", "flipper", "town", "bike", "rider", "rating"):
         assert not re.search(rf"\b{name}\b", text), name
 
 

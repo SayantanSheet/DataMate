@@ -1,5 +1,6 @@
 """Sandbox for LLM-written code: AST check -> bubblewrap -> resource limits."""
 
-from .executor import Limits, SandboxResult, SandboxUnavailable, profile_file, run_code
+from .executor import (Limits, SandboxResult, SandboxUnavailable, list_sheets, profile_file,
+                       run_code)
 
-__all__ = ["Limits", "SandboxResult", "SandboxUnavailable", "profile_file", "run_code"]
+__all__ = ["Limits", "SandboxResult", "SandboxUnavailable", "list_sheets", "profile_file", "run_code"]

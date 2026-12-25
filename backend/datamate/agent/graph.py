@@ -3,6 +3,7 @@
     profile -> write_code -> check_code -> run_code -> check_result -> write_answer -> check_answer
                    ^             |            |             |               ^               |
                    +-------------+------------+-------------+               +--- 1 rewrite --+
+                                                                                     -> remember
                         any failure, up to 3 tries                      then a plain code-made answer
 
 The LLM is called in only two nodes (write_code, write_answer). Everything else is code.
@@ -25,10 +26,14 @@ from ..sandbox import SandboxResult, profile_file, run_code
 from ..sandbox.ast_check import check_code
 from ..store import Store, cache_key
 from . import prompts
+from .charts import check_chart
+from .indian import add_lakh
 from .labels import bad_wording, fix_wording, missing_labels
 from .numbers import DIGITS, unsupported_numbers
 
 MAX_TRIES = 3
+MAX_HISTORY = 4       # earlier turns the LLM sees
+HISTORY_ROWS = 5
 PROFILE_VERSION = 2   # raise this when the profile format changes
 
 LANGUAGES = {"en": "the language and script of the question", "hi": "Hindi (Devanagari script)",
@@ -70,6 +75,12 @@ class State(TypedDict, total=False):
     answer: str
     answer_source: str     # llm | code
     outcome: str           # answered | clarify | cannot_answer | failed | file_error
+    chart: dict | None     # {type, x, y, color}, checked against the result
+    chart_note: str        # why a proposed chart was dropped
+    # kept between the questions of one session by the checkpointer:
+    file_key: str          # the file the conversation is about
+    history: list[dict]    # {question, full_question, language, code, result, outcome, answer}
+    full_question: str     # the question with what it takes over from the conversation
 
 
 def detect_language(text: str) -> str:
@@ -140,7 +151,7 @@ class Agent:
     def _build(self) -> StateGraph:
         g = StateGraph(State)
         for name in ("profile", "write_code", "check_code", "run_code", "check_result",
-                     "write_answer", "check_answer", "no_code", "give_up"):
+                     "write_answer", "check_answer", "no_code", "give_up", "remember"):
             g.add_node(name, getattr(self, f"_{name}"))
         g.add_edge(START, "profile")
         g.add_conditional_edges("profile", lambda s: "stop" if s.get("outcome") else "go",
@@ -154,19 +165,32 @@ class Agent:
                                     {"ok": following, "retry": "write_code", "give_up": "give_up"})
         g.add_edge("write_answer", "check_answer")
         g.add_conditional_edges("check_answer", lambda s: "done" if s.get("answer") else "rewrite",
-                                {"done": END, "rewrite": "write_answer"})
-        g.add_edge("no_code", END)
-        g.add_edge("give_up", END)
+                                {"done": "remember", "rewrite": "write_answer"})
+        g.add_edge("no_code", "remember")
+        g.add_edge("give_up", "remember")
+        g.add_edge("remember", END)
         return g
 
     # -- nodes -------------------------------------------------------------------------
 
     def _profile(self, s: State) -> State:
-        path = Path(s["path"])
-        out: State = {"language": detect_language(s["question"]), "attempts": [], "rewrites": 0}
-        key = ""
+        path, history = Path(s["path"]), s.get("history") or []
+        # everything of this question starts empty: a session's state still holds the last one
+        out: State = {"attempts": [], "rewrites": 0, "outcome": "", "answer": "", "answer_source": "",
+                      "draft": "", "problem": "", "action": "", "code": "", "message": "",
+                      "assumptions": "", "result": None, "chart": None, "chart_note": "",
+                      "full_question": s["question"]}
+        key = digest = ""
         if path.is_file():
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        out["file_key"] = cache_key("file", [digest, s["load_options"]])
+        if s.get("file_key") != out["file_key"]:
+            history = []                  # another file or sheet: a new conversation
+        out["history"] = history
+        out["language"] = detect_language(s["question"])
+        if history and not re.search(r"[^\W\d_]", s["question"]):     # "2016?" has no language
+            out["language"] = history[-1]["language"]
+        if digest:
             key = cache_key("profile", [PROFILE_VERSION, digest, path.suffix, s["load_options"]])
             if hit := self.store.cache_get(key):
                 return {**out, "profile": hit}
@@ -179,14 +203,15 @@ class Agent:
 
     def _write_code(self, s: State) -> State:
         data, model, cached = self.llm.ask(
-            prompts.code_messages(s["question"], s["profile"], s["attempts"]))
+            prompts.code_messages(s["question"], s["profile"], s["attempts"], s["history"]))
         action = data.get("action")
         code = data.get("code") if isinstance(data.get("code"), str) else ""
         if action not in ("clarify", "cannot_answer"):
             action = "code"
         out: State = {"action": action, "code": code.strip(),
                       "message": str(data.get("message") or ""),
-                      "assumptions": str(data.get("assumptions") or "")[:500]}
+                      "assumptions": str(data.get("assumptions") or "")[:500],
+                      "full_question": self._full_question(data.get("full_question"), s)}
         if action == "code":
             attempt = {"code": out["code"], "status": "written", "error": "", "model": model,
                        "cached": cached}
@@ -209,23 +234,25 @@ class Agent:
         data, _, _ = self.llm.ask(
             prompts.answer_messages(s["question"], s["assumptions"], s["result"],
                                     LANGUAGES[s["language"]], s.get("draft", ""),
-                                    s.get("problem", "")),
+                                    s.get("problem", ""), s["full_question"], self._asked(s)),
             max_tokens=1500, effort="low")
-        return {"draft": fix_wording(str(data.get("answer") or "").strip(), s["question"], s["result"])}
+        chart, note = check_chart(data.get("chart"), s["result"])
+        return {"draft": fix_wording(str(data.get("answer") or "").strip(), s["full_question"],
+                                     s["result"]), "chart": chart, "chart_note": note}
 
     def _check_answer(self, s: State) -> State:
-        view = prompts.result_view(s["result"], s["question"])
+        view = prompts.result_view(s["result"], self._asked(s))
         problem = self._text_problem(s["draft"], s, view)
-        if not problem and (missing := missing_labels(s["draft"], view, s["question"])):
+        if not problem and (missing := missing_labels(s["draft"], view, s["full_question"])):
             problem = ("These names from the result are missing: " + "; ".join(missing)
                        + ". They answer the question: write them exactly like this.")
         if not problem and (clause := bad_wording(s["draft"])):
             problem = (f'"{clause}" calls a negative change growth. Say that it went down, '
                        "without a minus sign.")
         if not problem:
-            period = period_line(s["draft"], s["result"], s["question"], s["language"])
-            return {"answer": s["draft"] + period, "answer_source": "llm", "outcome": "answered",
-                    "problem": ""}
+            period = period_line(s["draft"], s["result"], s["full_question"], s["language"])
+            return {"answer": add_lakh(s["draft"], s["result"], s["language"]) + period,
+                    "answer_source": "llm", "outcome": "answered", "problem": ""}
         if s["rewrites"] < 1:
             return {"rewrites": s["rewrites"] + 1, "problem": problem}
         return {"answer": TEXT["result"][s["language"]], "answer_source": "code",
@@ -243,6 +270,17 @@ class Agent:
     def _give_up(self, s: State) -> State:
         return {"answer": TEXT["failed"][s["language"]], "answer_source": "code",
                 "outcome": "failed", "result": None}
+
+    def _remember(self, s: State) -> State:
+        """Add this turn to the conversation. The checkpointer saves it with the session."""
+        view = prompts.result_view(s["result"])
+        for t in [view, *(view.values() if isinstance(view, dict) else [])]:
+            if isinstance(t, dict) and t.get("type") == "table":
+                t["rows"] = t["rows"][:HISTORY_ROWS]
+        turn = {"question": s["question"], "full_question": s["full_question"], "language": s["language"],
+                "code": s["code"] if s["outcome"] == "answered" else "", "result": view,
+                "outcome": s["outcome"], "answer": s["answer"]}
+        return {"history": [*s["history"], turn][-MAX_HISTORY:]}
 
     # -- helpers -----------------------------------------------------------------------
 
@@ -264,34 +302,64 @@ class Agent:
     def _text_problem(text: str, s: State, evidence: Any) -> str:
         if not text:
             return "The answer was empty."
-        if bad := unsupported_numbers(text, evidence, s["question"]):
+        # numbers the user typed earlier in the session count as given ("and in the West?")
+        typed = " ".join([*(h["question"] for h in s["history"]), s["question"]])
+        if bad := unsupported_numbers(text, evidence, typed):
             return (f"These numbers are not in the result: {', '.join(bad)}. Use only numbers from "
                     "the result, and do not calculate new ones.")
         if s["language"] != "en" and not SCRIPTS[s["language"]].search(text):
             return f"The answer must be in {LANGUAGES[s['language']]}."
         return ""
 
+    @staticmethod
+    def _full_question(text: Any, s: State) -> str:
+        """The LLM's version of a follow-up, unless it brings in numbers nobody has mentioned."""
+        text = " ".join(text.split()) if isinstance(text, str) else ""
+        if not s["history"] or not text or len(text) > 400:
+            return s["question"]
+        known = [[h["result"], h["full_question"]] for h in s["history"]]
+        typed = " ".join([*(h["question"] for h in s["history"]), s["question"]])
+        return s["question"] if unsupported_numbers(text, known, typed) else text
+
+    @staticmethod
+    def _asked(s: State) -> str:
+        """What the user typed: this question and, for a follow-up, the one before."""
+        follow_up = s["history"] and s["full_question"] != s["question"]
+        return (s["history"][-1]["question"] + " " if follow_up else "") + s["question"]
+
     # -- entry point -------------------------------------------------------------------
 
-    def ask(self, path: str | Path, question: str, load_options: dict | None = None) -> dict:
-        """Answer one question. Returns a plain dict (also saved in the store)."""
+    def ask(self, path: str | Path, question: str, load_options: dict | None = None,
+            session: str | None = None) -> dict:
+        """Answer one question. Returns a plain dict (also saved in the store).
+        Questions with the same `session` form a conversation (needs a checkpointer)."""
+        if session and not self.checkpointer:
+            raise ValueError("a session needs a checkpointer")
         started, qid = time.monotonic(), uuid.uuid4().hex
         before = self.llm.meter
         self.llm.meter = type(before)()     # tokens are counted per question
         state: State = {"question": question.strip(), "path": str(path),
                         "file_name": Path(path).name, "load_options": load_options or {}}
-        config = {"configurable": {"thread_id": qid}, "recursion_limit": 40}
+        config = {"configurable": {"thread_id": f"chat-{session}" if session else qid}, "recursion_limit": 40}
         extra = {"durability": "exit"} if self.checkpointer else {}   # one write, at the end
         final = self.graph.invoke(state, config, **extra)
         out = {
-            "_id": qid, "file": final["file_name"], "question": final["question"],
+            "_id": qid, "session": session, "file": final["file_name"], "question": final["question"],
+            "full_question": final["full_question"],
             "language": final["language"], "outcome": final["outcome"],
             "answer": final["answer"], "answer_source": final["answer_source"],
             "rejected_answer": final.get("draft", "") if final.get("problem") else "",
             "number_check": final.get("problem", ""), "rewrites": final["rewrites"],
             "assumptions": final.get("assumptions", ""), "result": final.get("result"),
+            "chart": final["chart"] if final["answer_source"] == "llm" else None,
+            "chart_note": final["chart_note"],
             "attempts": final["attempts"], "tokens": self.llm.meter.to_dict(),
             "seconds": round(time.monotonic() - started, 2),
         }
         self.store.save_question(out)
         return out
+
+    def history(self, session: str) -> list[dict]:
+        """The last turns of a saved conversation."""
+        state = self.graph.get_state({"configurable": {"thread_id": f"chat-{session}"}})
+        return state.values.get("history") or []

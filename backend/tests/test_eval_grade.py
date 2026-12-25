@@ -8,7 +8,7 @@ from evals import run as runner
 from evals.grade import grade, mentions
 from evals.report import summary
 from evals.run import EvalLLM
-from evals.spec import Items, Number, Pairs, Question, Refuse, Winner
+from evals.spec import AnyOf, AskBack, Conversation, Items, Number, Pairs, Question, Refuse, Winner
 from datamate.llm import RateLimitError
 from datamate.store import MemoryStore
 
@@ -158,6 +158,28 @@ def test_a_run_never_mixes_versions(small, monkeypatch):
     monkeypatch.setattr(runner, "code_version", lambda: "other")
     with pytest.raises(SystemExit, match="other code"):
         go(small, [])
+
+
+def test_any_of_and_asking_back():
+    either = [AnyOf(((Number(5),), (Number(7),), (AskBack(),)))]
+    assert check(either, "It is 7.", 7).passed and check(either, "Which one?", None, outcome="clarify").passed
+    assert not check(either, "It is 6.", 6).passed
+
+
+def test_a_conversation_is_run_in_one_session_and_scored_as_a_whole(small, monkeypatch):
+    turns = (Question("C1.1", "en", "total", "Sum of V?", lambda d: [Number(6)]),
+             Question("C1.2", "en", "ranking", "And the highest?", lambda d: [Number(2)]))
+    monkeypatch.setattr(runner, "SETS", {"dev": {"d": [Conversation("C1", "en", turns)]}})
+    rows = go(small, list(REPLIES))
+    assert [(r["id"], r["case"], r["passed"]) for r in rows] == [("C1.1", "C1", True), ("C1.2", "C1", False)]
+    assert rows[0]["output"]["session"] == rows[1]["output"]["session"]
+    assert "| **Follow-up conversations, every turn right** | **0/1 (0%)** |" in summary({"a": rows})
+    assert go(small, []) == rows              # done: nothing is asked again
+
+
+def test_v2_is_locked_until_phase_6(small):
+    with pytest.raises(SystemExit, match="Phase 6"):
+        go(small, [], set_name="heldout-v2")
 
 
 def test_heldout_runs_once(small):

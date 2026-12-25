@@ -207,6 +207,14 @@ def _excel_column(name: str, s: pd.Series, opts: LoadOptions, info: LoadInfo) ->
     return _type_column(name, s.map(_cell_text).astype(object), opts, info)
 
 
+def sheet_names(path: str | Path) -> list[str]:
+    """Sheets of an Excel workbook, [] for a text file."""
+    if Path(path).suffix.lower() != ".xlsx":
+        return []
+    with pd.ExcelFile(path, engine="openpyxl") as book:
+        return [str(n) for n in book.sheet_names]
+
+
 def load(path: str | Path, opts: LoadOptions | None = None) -> tuple[pd.DataFrame, LoadInfo]:
     path, opts, info = Path(path), opts or LoadOptions(), LoadInfo()
     if path.suffix.lower() == ".xlsx":

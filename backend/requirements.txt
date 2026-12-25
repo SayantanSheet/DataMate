@@ -10,6 +10,9 @@ groq>=1.7,<2
 pymongo>=4.18.2,<5
 pydantic>=2.13
 python-dotenv>=1.0
+# Charts: figures as Plotly JSON; kaleido saves PNGs with the installed Chrome
+plotly>=6,<8
+kaleido>=1.1,<2
 # API (Phase 5)
 fastapi>=0.135
 uvicorn>=0.30

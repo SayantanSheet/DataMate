@@ -249,3 +249,8 @@ def profile_file(path: str | Path, *, load_options: dict | None = None,
                  limits: Limits | None = None) -> SandboxResult:
     """Schema, stats, sample rows and load notes. The file is parsed inside the sandbox."""
     return _run_sandboxed(path, mode="profile", load_options=load_options, limits=limits)
+
+
+def list_sheets(path: str | Path) -> SandboxResult:
+    """Sheet names of an .xlsx file ([] for CSV). The file is opened inside the sandbox."""
+    return _run_sandboxed(path, mode="sheets")
