@@ -12,7 +12,7 @@ Model: `openai/gpt-oss-120b` for every question; no fallback model answered. Per
 | Bengali | 4/4 | 4/4 | 1/1 | 1/1 | 2/2 |
 | Average tries (questions with code) | 1.03 | 1.03 | 1.38 | 1.14 | 1.27 |
 | Tokens per question | 3,035 | 3,140 | 3,324 | 2,274 | 2,858 |
-| Seconds per question, without rate-limit waits | 1.9 | 2.3 | 2.0 | 1.1 | 1.6 |
+| Seconds per question, without rate-limit waits | 1.9 | 2.2 | 2.0 | 1.1 | 1.6 |
 
 ## Order of work
 1. All 58 questions and pandas references were committed (`06f5a5b`) before any run or prompt change.
