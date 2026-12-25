@@ -66,7 +66,18 @@ def test_asked_count(question, n):
 @pytest.mark.parametrize("before,after", [
     ("Central grew -0.22%.", "Central fell 0.22%."), ("Sales increased by -3%.", "Sales decreased by 3%."),
     ("Profit rose by about \u22125.", "Profit fell by about 5."), ("It fell by -3%.", "It fell by 3%."),
-    ("East grew 17.9%.", "East grew 17.9%."), ("Profit was -5.", "Profit was -5."),
+    ("East grew 17.9%.", "East grew 17.9%."),
+    ("Central grew by a fall of 0.22%.", "Central fell by 0.22%."),
+    ("Central had growth of -0.22%.", "Central had a fall of 0.22%."),
+    ("There was an increase of -3%.", "There was a fall of 3%."),
+    # DEV question D09, word for word
+    ("Sales grew in Central by a fall of 0.22%, in East by 17.93%, in South by 31.30%, and in West by 33.42%; "
+     "West grew the fastest.",
+     "Sales fell in Central by 0.22%, grew in East by 17.93%, in South by 31.30%, and in West by 33.42%; "
+     "West grew the fastest."),
+    ("Sales grew in East by 5%, in West by -3% and in South by 1%.",
+     "Sales grew in East by 5%, fell in West by 3% and grew in South by 1%."),
+    ("Sales grew in East by 5% and in West by 3%.", "Sales grew in East by 5% and in West by 3%."),
 ])
 def test_fix_wording(before, after):
     assert fix_wording(before) == after
@@ -77,6 +88,57 @@ def test_fix_wording(before, after):
     ("বিক্রি -0.22% বেড়েছে।", True), ("Central fell 0.22%, East grew 17.9%.", False),
     ("Profit was -5 and sales grew 3%.", False), ("Central 0.22% गिरा और East 17.9% बढ़ा।", False),
     ("Sales grew from 2016-2017.", False),
+    ("Sales increased everywhere by a drop of 3%.", True),
 ])
 def test_bad_wording(answer, bad):
     assert bool(bad_wording(answer)) == bad
+
+
+D14 = "What is the total profit on order lines with a discount above 30%?"
+
+
+@pytest.mark.parametrize("before,question,result,after", [
+    # DEV question D14, word for word
+    ("The total profit on order lines with a discount above 30% fell to -125,006.78.", D14, -125006.7786,
+     "The total profit on order lines with a discount above 30% came to a loss of 125,006.78."),
+    ("The total profit on order lines with a discount above 30% is -125,006.78.", D14, -125006.7786,
+     "The total profit on order lines with a discount above 30% is a loss of 125,006.78."),
+    ("Tables lost money with a total profit of -17,725.48.", "Which lost money?", None,
+     "Tables lost money with a total loss of 17,725.48."),
+    ("Profit was -$5.", "Profit?", -5, "Profit was a loss of $5."),
+    ("The loss was -5.", "Loss?", -5, "The loss was 5."),
+    ("Texas में सबसे ज़्यादा घाटा हुआ -25,729.36", "किस राज्य में घाटा?", -25729.36,
+     "Texas में सबसे ज़्यादा घाटा हुआ 25,729.36"),
+    ("The balance fell to -5.", "What is the balance?", -5, "The balance came to -5."),
+    # a real change over time keeps "fell to"
+    ("Profit fell to -5 in 2017.", "How did profit change from 2016 to 2017?", -5,
+     "Profit fell to a loss of 5 in 2017."),
+    ("Sales fell from 9 to 5.", "Sales?", None, "Sales fell from 9 to 5."),
+    ("Sales fell to 5.", "Sales per year?", {"sales_2016": 9, "sales_2017": 5}, "Sales fell to 5."),
+])
+def test_negative_totals_read_as_a_loss(before, question, result, after):
+    assert fix_wording(before, question, result) == after
+
+
+@pytest.mark.parametrize("text", [
+    "The profit margin was -8.56%.", "Profit was -8.56%.", "The correlation between discount and profit is -0.22.",
+    "The change in profit was -5.", "The difference in profit is -5.", "The temperature was -5.",
+    "Profit was 5.", "The lowest profit margin is -8.56 percent.", "It ran from 2016-2017.", "",
+])
+def test_other_negative_numbers_stay_as_they_are(text):
+    assert fix_wording(text, "What is it?", None) == text
+
+
+@pytest.mark.parametrize("text", [
+    "Profit fell to -1,234.50 and sales grew -0.5%, in A-12 by 3.", "Sales grew in X by -1%, in Y by 2.25%.",
+    "मुनाफ़ा ५०% बढ़ा, घाटा -१२.५ हुआ।", "ক্ষতি -১২.৫ হয়েছে, 3 জন।", "loss of -5 or lost -6; profit of -7.10",
+])
+def test_the_digits_never_change(text):
+    fixed = fix_wording(text, "?", None)
+    assert [c for c in fixed if c.isdigit()] == [c for c in text if c.isdigit()]
+
+
+def test_text_is_left_alone_if_a_rule_would_change_a_digit(monkeypatch):
+    from datamate.agent import labels
+    monkeypatch.setattr(labels, "_fix_total", lambda s, q, r: s.replace("5", "6"))
+    assert fix_wording("It grew -5.") == "It grew -5."

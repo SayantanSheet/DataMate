@@ -211,7 +211,7 @@ class Agent:
                                     LANGUAGES[s["language"]], s.get("draft", ""),
                                     s.get("problem", "")),
             max_tokens=1500, effort="low")
-        return {"draft": fix_wording(str(data.get("answer") or "").strip())}
+        return {"draft": fix_wording(str(data.get("answer") or "").strip(), s["question"], s["result"])}
 
     def _check_answer(self, s: State) -> State:
         view = prompts.result_view(s["result"], s["question"])

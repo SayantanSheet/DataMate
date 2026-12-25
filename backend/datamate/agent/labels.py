@@ -2,7 +2,8 @@
 
 Label check: the names that answer the question (the winner, or the first N if N were asked
 for) must be in the text. It can't know which name belongs to which number.
-Wording: a negative change is a fall. "grew -0.22%" becomes "fell 0.22%".
+Wording: a negative change is a fall ("grew -0.22%" -> "fell 0.22%") and a negative profit is a
+loss ("profit fell to -5" -> "profit came to a loss of 5").
 """
 
 from __future__ import annotations
@@ -130,32 +131,108 @@ def missing_labels(answer: str, result: Any, question: str) -> list[str]:
     return min(missing, key=len) if missing and all(missing) else []
 
 
-# --- wording of negative changes --------------------------------------------------------------
+# --- wording of negative changes and totals -----------------------------------------------------
+# Only words and minus signs are changed here. fix_wording compares the digits before and after,
+# and gives the text back untouched if they differ.
 
-_MINUS = r"[-\u2212]\s?(?=[$€£₹৳]?\d)"
+_NUM = r"[$€£₹৳]?\d[\d,]*(?:\.\d+)?"
+_MINUS = rf"[-\u2212]\s?(?={_NUM})"
+_FALL_OF = r"(?:an?\s+)?(?:fall|drop|decrease|decline|reduction)\s+of\s+[-\u2212]?\s?"
 _VERBS = {"grew": "fell", "grow": "fall", "grows": "falls", "grown": "fallen", "rose": "fell",
           "increased": "decreased", "increase": "decrease", "increases": "decreases",
           "gained": "lost", "climbed": "fell"}
-_UP_EN = re.compile(rf"\b({'|'.join(_VERBS)})(\s+by|\s+of)?(\s+(?:about|around))?\s+{_MINUS}", re.I)
+_UP_NOUN = re.compile(rf"\b(?:an?\s+)?(?:growth|increase|rise|gain)\s+of\s+{_MINUS}", re.I)
+_UP_EN = re.compile(rf"\b({'|'.join(_VERBS)})(\s+by|\s+of)?(\s+(?:about|around))?\s+(?:{_MINUS}|{_FALL_OF})",
+                    re.I)
 _DOWN_EN = re.compile(r"\b(fell|fall|fallen|dropped|drop|declined|decline|decreased|decrease|shrank)"
                       rf"(\s+by|\s+of)?\s+{_MINUS}", re.I)
+# "grew in Central by a fall of 0.22%, in East by 17.93%, and in West by 33.42%"
+_ITEM = rf"(?:in|for)\s+[^,;.\d\n]+?\s+by\s+(?:{_FALL_OF}|{_MINUS})?{_NUM}\s?%?"
+_SEP = r",?\s+(?:and\s+)?"
+_CHAIN = re.compile(rf"\b(grew|rose|increased)\s+({_ITEM}(?:{_SEP}{_ITEM})*)", re.I)
+_CHAIN_PART = re.compile(rf"(?P<sep>{_SEP}|^)(?P<place>(?:in|for)\s+[^,;.\d\n]+?\s+by\s+)"
+                         rf"(?P<fall>{_FALL_OF}|{_MINUS})?(?P<num>{_NUM}\s?%?)", re.I)
+
 _UP_ANY = re.compile(r"\b(grew|grow|grown|growth|ris(e|es|en|ing)|rose|increas\w*|gain\w*|climb\w*)\b|"
                      r"बढ़|बढ|वृद्धि|বেড়|বাড়|বৃদ্ধি", re.I)
 _CLAUSE = re.compile(r"[;।!?\n]|[.,](?!\d)|\b(?:and|while|but|whereas)\b|\s(?:और|जबकि|लेकिन|এবং|আর|কিন্তু)\s")
 
+_SENTENCE = re.compile(r"(?<=[.;!?।])\s+|\n")
+_FELL_TO = re.compile(r"\b(?:fell|dropped|declined|decreased|sank|went\s+down)\s+to\s+(?=[-\u2212]?\s?[$€£₹৳]?\d)",
+                      re.I)
+_NOT_PERCENT = rf"(?={_NUM}(?![\d.,]*\d)\s?(?!\s?(?:%|percent|per cent)))"
+_PROFIT_OF = re.compile(rf"\bprofit\s+of\s+[-\u2212]\s?{_NOT_PERCENT}", re.I)
+_PROFIT_IS = re.compile(rf"(\bprofits?\b(?:(?![,;]\s).)*?\b(?:is|was|are|were|to|at))\s+[-\u2212]\s?{_NOT_PERCENT}",
+                        re.I)
+_LOSS_MINUS = re.compile(rf"(\b(?:loss|losses|lost)\b(?:\s+(?:of|was|is|were|are|about|money))*\s+|"
+                         rf"(?:घाटा|घाटे|नुकसान|नुक़सान|हानि|লোকসান|ক্ষতি)[^\d;।,\n]*?\s){_MINUS}", re.I)
+# a sentence about one of these is not about a total: -0.2 is then no "loss of 0.2"
+_NOT_A_TOTAL = re.compile(r"\b(change\w*|differen\w*|growth|grew|correlat\w*|coefficient|slope|margins?|ratio|"
+                          r"rate|share|varia\w*|gap|score|index|percent\w*|minimum|lower|higher|less|more)\b", re.I)
+_OVER_TIME = re.compile(r"\b(chang\w*|grow\w*|grew|trend\w*|compar\w*|increas\w*|decreas\w*|declin\w*|fall|fell|"
+                        r"drop\w*|over time|earlier|previous|since|from)\b", re.I)
 
-def fix_wording(answer: str) -> str:
-    """English "grew -0.22%" -> "fell 0.22%", "fell by -3" -> "fell by 3"."""
-    def turn(m: re.Match) -> str:
-        verb = _VERBS[m[1].lower()]
-        return (verb.capitalize() if m[1][0].isupper() else verb) + (m[2] or "") + (m[3] or "") + " "
-    answer = _UP_EN.sub(turn, answer)
-    return _DOWN_EN.sub(lambda m: m[1] + (m[2] or "") + " ", answer)
+
+def _verb(old: str, new: str) -> str:
+    return new.capitalize() if old[0].isupper() else new
+
+
+def _fix_chain(m: re.Match) -> str:
+    """Each place gets the verb that fits it; a verb is written again when the direction turns."""
+    parts, current, out = list(_CHAIN_PART.finditer(m[2])), "", ""
+    if not any(p["fall"] for p in parts) or "".join(p[0] for p in parts) != m[2]:
+        return m[0]
+    for p in parts:
+        verb = _VERBS[m[1].lower()] if p["fall"] else m[1].lower()
+        out += p["sep"] + ("" if verb == current else verb + " ") + p["place"] + p["num"]
+        current = verb
+    return out[0].upper() + out[1:] if m[1][0].isupper() else out
+
+
+def _over_time(sentence: str, question: str, result: Any) -> bool:
+    """Is a change between two points in time being described?"""
+    if _OVER_TIME.search(question) or re.search(r"\bfrom\s+[-\u2212]?[$€£₹৳]?\d", sentence, re.I):
+        return True
+    return len(set(re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)(?!\.\d)", f"{question} {_names(result)}"))) > 1
+
+
+def _names(result: Any) -> str:
+    """Column names, keys and text values, without the numbers."""
+    if isinstance(result, dict):
+        if result.get("type") == "table":
+            return " ".join([*map(str, result["columns"]), *(_names(v) for r in result["rows"] for v in r)])
+        return " ".join(f"{k} {_names(v)}" for k, v in result.items())
+    if isinstance(result, list):
+        return " ".join(map(_names, result))
+    return result if isinstance(result, str) else ""
+
+
+def _fix_total(sentence: str, question: str, result: Any) -> str:
+    """"profit fell to -125.5" -> "profit came to a loss of 125.5"."""
+    if not _over_time(sentence, question, result):
+        sentence = _FELL_TO.sub("came to ", sentence)
+    if not _NOT_A_TOTAL.search(sentence):
+        sentence = _PROFIT_OF.sub("loss of ", sentence)
+        sentence = _PROFIT_IS.sub(r"\1 a loss of ", sentence)
+    return _LOSS_MINUS.sub(lambda m: m[1], sentence)
+
+
+def fix_wording(answer: str, question: str = "", result: Any = None) -> str:
+    """Negative changes read as a fall, negative profit totals as a loss. Digits never change."""
+    text = _CHAIN.sub(_fix_chain, answer)
+    text = _UP_NOUN.sub("a fall of ", text)
+    text = _UP_EN.sub(lambda m: _verb(m[1], _VERBS[m[1].lower()]) + (m[2] or "") + (m[3] or "") + " ", text)
+    text = _DOWN_EN.sub(lambda m: m[1] + (m[2] or "") + " ", text)
+    pieces = re.split(rf"({_SENTENCE.pattern})", text)
+    text = "".join(_fix_total(p, question, result) if i % 2 == 0 else p for i, p in enumerate(pieces))
+    return text if re.findall(r"\d", text) == re.findall(r"\d", answer) else answer
 
 
 def bad_wording(answer: str) -> str:
     """A clause that calls a negative number growth, or ''."""
     for clause in _CLAUSE.split(unicodedata.normalize("NFC", answer)):
-        if clause and _UP_ANY.search(clause) and re.search(r"(?<![\w.)])" + _MINUS, clause):
+        if clause and _UP_ANY.search(clause) and (
+                re.search(r"(?<![\w.)])" + _MINUS, clause)
+                or re.search(rf"\bby\s+{_FALL_OF}", clause, re.I)):
             return clause.strip()
     return ""

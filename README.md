@@ -18,6 +18,12 @@ Work in progress. Phases 1 (loading, profiling, sandbox) and 2 (the agent) are d
 
     cd backend && python -m pytest
 
+## Evals
+
+58 questions with hand-written pandas answers, graded in code. DEV 40/40, HELD-OUT 17/18: see the [report](docs/evals/phase3.md) and its limits.
+
+    cd backend && python -m evals run dev --label my-run && python -m evals report dev my-run
+
 ## Data
 
 The datasets are not in this repository. Download them from Kaggle into `data/`:
