@@ -165,7 +165,7 @@ _PROFIT_OF = re.compile(rf"\bprofit\s+of\s+[-\u2212]\s?{_NOT_PERCENT}", re.I)
 _PROFIT_IS = re.compile(rf"(\bprofits?\b(?:(?![,;]\s).)*?\b(?:is|was|are|were|to|at))\s+[-\u2212]\s?{_NOT_PERCENT}",
                         re.I)
 _LOSS_MINUS = re.compile(rf"(\b(?:loss|losses|lost)\b(?:\s+(?:of|was|is|were|are|about|money))*\s+|"
-                         rf"(?:घाटा|घाटे|नुकसान|नुक़सान|हानि|লোকসান|ক্ষতি)[^\d;।,\n]*?\s){_MINUS}", re.I)
+                         rf"(?:घाटा|घाटे|नुकसान|नुक़सान|हानि|লোকসান|ক্ষতি)[^\d;।\n]{{0,30}}?\s){_MINUS}", re.I)
 # a sentence about one of these is not about a total: -0.2 is then no "loss of 0.2"
 _NOT_A_TOTAL = re.compile(r"\b(change\w*|differen\w*|growth|grew|correlat\w*|coefficient|slope|margins?|ratio|"
                           r"rate|share|varia\w*|gap|score|index|percent\w*|minimum|lower|higher|less|more)\b", re.I)
@@ -226,6 +226,20 @@ def fix_wording(answer: str, question: str = "", result: Any = None) -> str:
     pieces = re.split(rf"({_SENTENCE.pattern})", text)
     text = "".join(_fix_total(p, question, result) if i % 2 == 0 else p for i, p in enumerate(pieces))
     return text if re.findall(r"\d", text) == re.findall(r"\d", answer) else answer
+
+
+# --- currency ----------------------------------------------------------------------------------
+
+_SYMBOL = r"[$€£₹৳]"
+_CURRENCY_WORD = r"(?:US\s?dollars?|dollars?|USD|euros?|EUR|rupees?|INR|डॉलर|रुपये|रुपए|रुपयों|ডলার|টাকা|রুপি)"
+
+
+def drop_currency(answer: str, known: str) -> str:
+    """Remove a currency the model made up: nothing in the file or the question (`known`) names one."""
+    if re.search(rf"{_SYMBOL}|\b{_CURRENCY_WORD}|currency", known, re.I):
+        return answer
+    answer = re.sub(rf"{_SYMBOL}\s?(?=\d)", "", answer)
+    return re.sub(rf"(?<=\d)\s?{_SYMBOL}|(?<=\d)\s{_CURRENCY_WORD}(?![^\W\d_])", "", answer, flags=re.I)
 
 
 def bad_wording(answer: str) -> str:

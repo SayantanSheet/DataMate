@@ -28,8 +28,8 @@ from ..store import Store, cache_key
 from . import prompts
 from .charts import check_chart
 from .indian import add_lakh
-from .labels import bad_wording, fix_wording, missing_labels
-from .numbers import DIGITS, unsupported_numbers
+from .labels import bad_wording, drop_currency, fix_wording, missing_labels
+from .numbers import DIGITS, _collect, unsupported_numbers
 
 MAX_TRIES = 3
 MAX_HISTORY = 4       # earlier turns the LLM sees
@@ -237,8 +237,11 @@ class Agent:
                                     s.get("problem", ""), s["full_question"], self._asked(s)),
             max_tokens=1500, effort="low")
         chart, note = check_chart(data.get("chart"), s["result"])
-        return {"draft": fix_wording(str(data.get("answer") or "").strip(), s["full_question"],
-                                     s["result"]), "chart": chart, "chart_note": note}
+        names: set[str] = {c["name"] for c in s["profile"]["columns"]}
+        _collect([s["result"], s["profile"]["sample"]], set(), names)
+        text = drop_currency(str(data.get("answer") or "").strip(), " ".join([self._asked(s), *names]))
+        return {"draft": fix_wording(text, s["full_question"], s["result"]),
+                "chart": chart, "chart_note": note}
 
     def _check_answer(self, s: State) -> State:
         view = prompts.result_view(s["result"], self._asked(s))

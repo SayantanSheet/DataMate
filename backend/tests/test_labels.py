@@ -2,7 +2,7 @@
 
 import pytest
 
-from datamate.agent.labels import asked_count, bad_wording, fix_wording, key_labels, missing_labels
+from datamate.agent.labels import asked_count, bad_wording, drop_currency, fix_wording, key_labels, missing_labels
 
 
 def table(columns, *rows):
@@ -109,6 +109,8 @@ D14 = "What is the total profit on order lines with a discount above 30%?"
     ("The loss was -5.", "Loss?", -5, "The loss was 5."),
     ("Texas में सबसे ज़्यादा घाटा हुआ -25,729.36", "किस राज्य में घाटा?", -25729.36,
      "Texas में सबसे ज़्यादा घाटा हुआ 25,729.36"),
+    ("Texas में सबसे ज़्यादा घाटा हुआ, जो -25,729.36 है।", "किस राज्य में घाटा?", -25729.36,
+     "Texas में सबसे ज़्यादा घाटा हुआ, जो 25,729.36 है।"),
     ("The balance fell to -5.", "What is the balance?", -5, "The balance came to -5."),
     # a real change over time keeps "fell to"
     ("Profit fell to -5 in 2017.", "How did profit change from 2016 to 2017?", -5,
@@ -142,3 +144,14 @@ def test_text_is_left_alone_if_a_rule_would_change_a_digit(monkeypatch):
     from datamate.agent import labels
     monkeypatch.setattr(labels, "_fix_total", lambda s, q, r: s.replace("5", "6"))
     assert fix_wording("It grew -5.") == "It grew -5."
+
+
+@pytest.mark.parametrize("before,known,after", [
+    ("California $457,687.63, Texas $ 5.", "Which states? State Sales", "California 457,687.63, Texas 5."),
+    ("It lost -$5.", "Sales", "It lost -5."), ("West made 1,200 dollars.", "Sales", "West made 1,200."),
+    ("बिक्री ₹22,97,200 रही, यानी 5 रुपये।", "Sales", "बिक्री 22,97,200 रही, यानी 5।"),
+    ("West made $5.", "Sales ($)", "West made $5."), ("West made $5.", "How many dollars?", "West made $5."),
+    ("West made 5 USD.", "Amount USD", "West made 5 USD."), ("5 European cities", "Sales", "5 European cities"),
+])
+def test_an_invented_currency_is_removed(before, known, after):
+    assert drop_currency(before, known) == after

@@ -64,28 +64,36 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 
 ## Agent graph (LangGraph)
 - `profile` (code): schema, 3 sample rows, stats, and distinct values of small columns. Cached per file.
-- `write_code` (LLM): returns JSON with one of `code`, `clarify` or `cannot_answer`, plus language, assumptions and a chart suggestion.
+- `write_code` (LLM): returns JSON with one of `code`, `clarify` or `cannot_answer`, plus assumptions and, in a conversation, the follow-up written out as a full question.
 - `check_code` (AST) -> `run_code` (sandbox) -> `check_result` (code): empty result, NaN, wrong shape, filter values that don't exist.
 - Any failure -> `write_code` with the error, up to 3 tries in total. After that it says honestly that it failed and shows the last code.
-- `write_answer` (LLM): sees at most 20 result rows and answers in the user's language.
+- `write_answer` (LLM): sees at most 20 result rows, answers in the user's language and may propose a chart.
 - `check_numbers` (code): every number must match the result or the question, allowing for rounding, %, lakh/crore and Hindi/Bengali digits. One rewrite, then a plain answer built by code.
 - `check_answer` also rejects an answer in the wrong script. When the code chose the period ("last three months"), code adds the exact dates to the answer.
 - `clarify` and `cannot_answer` go straight to the end, with the reason and the available columns.
-- Memory: MongoDB checkpointer, one thread per session. Follow-ups see the last few questions and their code.
+- Memory: MongoDB checkpointer, one thread per session, kept for 30 days. A follow-up sees the last 4 turns: question, code and the first 5 result rows (contacts hidden). Another file or sheet starts a new conversation.
+- A follow-up is always computed again; earlier results are not accepted as a source of numbers. Numbers the user typed earlier in the session are.
+- The model also writes the follow-up as a full question, and the user sees it ("understood as: ..."). Code drops it if it brings in a number nobody mentioned, and it can't unlock hidden contacts: only the user's own words can.
+- Lakh/crore: for Hindi and Bengali answers, code adds "(22.97 लाख)" after numbers of 1 lakh or more, after the number check. English letters ("Hinglish") count as English here.
 - Models: `gpt-oss-120b`, then `qwen3.8-27b`, then `gpt-oss-20b`. Tokens are recorded per question and per model.
 - Prompt injection: cells go in as escaped, shortened, labelled data. The real lock is that the LLM has no tools and its code only runs in the sandbox.
 - Privacy limit: sample and result rows do go to Groq. Emails and phone numbers are masked; names are not.
 - Known limit: the number check cannot catch a correct number attached to the wrong label, so the result table is always shown.
 
-## Charts
-- **Recommended: Plotly JSON, built by our code, not by the LLM.** The LLM only suggests type, x and y; code validates these against the result table.
-- It is interactive, needs no plotting library in the sandbox, and the browser renders Hindi and Bengali text correctly. Matplotlib PNGs are static and need font setup for those scripts.
+## Charts (built in Phase 4)
+- **Plotly figures as JSON, built by our code, not by the LLM** (`agent/charts.py`). The LLM proposes type (line, bar, scatter), x, y and an optional colour, in the same reply as the answer, because only then are the real result columns known.
+- Code checks the proposal: the columns exist in one result table, y is a number, x fits the type, no repeated or empty names, 2 to 25 bars, 3 or more ordered points for a line, few colours, table not cut off. A bad proposal is dropped; the answer is not affected.
+- Every drawn value comes from the result table. Cell text is escaped, because Plotly reads some HTML.
+- The web app will draw the same JSON. For the CLI, kaleido saves a PNG with the installed Chrome: its own sandbox on, extensions off, network pointed at a dead proxy, no MathJax download. Without Chrome the answer still comes, with a note.
+- Hindi and Bengali need the Noto Sans fonts (`fonts-noto-core` on Ubuntu).
 
 ## Evals (built in Phase 3)
 - **DEV, 40 questions** on the main file (28 English, 8 Hindi, 4 Bengali). Its failures may be studied, and prompts may be changed because of them.
 - **HELD-OUT, 18 questions:** 10 on `train.csv` (7 English, 2 Hindi, 1 Bengali) and 8 on Palmer Penguins (CC0; 6 English, 1 Hindi, 1 Bengali). Run once, at the end; the runner refuses a second run. No prompt is changed because of it.
 - **Written first:** all questions and references were committed before the first run (`06f5a5b`). They are hand-written pandas on data read without DataMate's loader, so a loader mistake shows up as a failure.
 - **Graded in code, no LLM judge:** whole numbers exactly, other numbers with a tolerance, names as a set or in order if the question asks for an order, and "the file can't answer this" where a column is missing. What counts is what the user sees: if a lock replaced the text by the table, the question fails as "lock rejection" even if the table is right.
+- **Follow-ups (Phase 4):** 6 conversations with 16 turns were added to DEV, written before the follow-up prompt. A conversation passes only if every turn is right.
+- **HELD-OUT v2 (prepared, not run):** 20 tricky questions on synthetic bookings of a fictional company (`evals/make_v2_data.py`, fixed seed), so the model can't have seen the data: rows exported twice, town names typed in different ways, two members with one name, missing values, a first year that starts in April. The runner refuses it until Phase 6.
 - **One pinned model per run.** When its quota is used up the runner waits and continues; it never changes the model silently. `--fallback` allows other models and marks their rows.
 - **Honest costs:** replies are cached by exact prompt; a reused reply counts with its original tokens and seconds. Waits for the rate limit are not part of the answer time.
 - **Limits:** with 40 questions one answer is 2.5 points, with 18 it is 5.6. The model is not fully deterministic, so a change of one or two questions may be noise. `train.csv` is the same shop with shifted dates, so it tests date formats and missing columns more than a new domain. Penguins is a famous dataset the model has probably seen, although its numbers must still come from executed code.

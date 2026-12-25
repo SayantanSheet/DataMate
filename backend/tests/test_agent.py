@@ -220,6 +220,10 @@ def test_mongodb_store_and_checkpointer(csv_file):
                     ).ask(csv_file, "Sales?")
         assert store.db.questions.find_one({"_id": out["_id"]})["answer"] == "West sold 40.5."
         assert store.db.checkpoints.count_documents({"thread_id": out["_id"]}) == 1
+        for q, meaning in (("Sales?", ""), ("And in the West?", "Sales in the West?")):   # a restart in between
+            llm = FakeLLM(code(GOOD, full_question=meaning), {"answer": "West sold 40.5."})
+            last = Agent(llm, store, checkpointer=MongoDBSaver(store.client, name)).ask(csv_file, q, session="s")
+        assert last["full_question"] == "Sales in the West?" and GOOD[:30] in llm.prompts[0][-1]["content"]
         store.cache_set(cache_key("t", 1), {"a": 1})
         assert store.cache_get(cache_key("t", 1)) == {"a": 1} and store.cache_get("nope") is None
     finally:
