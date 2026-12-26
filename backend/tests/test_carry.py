@@ -316,3 +316,36 @@ def test_f03_2_all_top_names_are_in_the_sentence(shop):
     out = a.ask(shop, "And now again?", session="s")
     assert out["answer"] == "West 440 and East 130." and "East" in llm.prompts[4][-1]["content"]
     assert out["full_question"] == "And now again? (top 2)"
+
+
+# --- a repaired program is treated like any other generated code --------------------------------------
+
+def test_repaired_code_passes_the_same_ast_check_and_sandbox(shop, monkeypatch):
+    from datamate.agent import graph
+    from datamate.sandbox import run_code
+    checked, ran = [], []
+    monkeypatch.setattr(graph, "check_code", lambda c: checked.append(c) or check_code(c))
+    llm = FakeLLM(code("result = df.loc[df['Order Date'].dt.year == 2017, 'Sales'].sum()"), {"answer": "360."},
+                  code("result = df.loc[df['Segment'] == 'Consumer', 'Sales'].sum()"), {"answer": "300."})
+    a = Agent(llm, MemoryStore(), checkpointer=InMemorySaver(),
+              run=lambda path, c, **kw: ran.append(c) or run_code(path, c, **kw))
+    a.ask(shop, "Sales in 2017?", session="s")
+    out = a.ask(shop, "Only Consumer?", session="s")
+    assert out["carried"] and ran[-1].startswith("df = df[") and ran[-1] == checked[-1] == out["attempts"][-1]["code"]
+
+
+def test_a_put_back_line_that_the_ast_check_refuses_never_runs(shop, monkeypatch):
+    from datamate.agent import carry as carrying
+    from datamate.sandbox import run_code
+    evil = "df = df[().__class__.__bases__[0].__subclasses__()]\n"
+    monkeypatch.setattr(carrying, "restore", lambda c, filters: evil + c)
+    ran = []
+    llm = FakeLLM(code("result = df.loc[df['Order Date'].dt.year == 2017, 'Sales'].sum()"), {"answer": "360."},
+                  code("result = df.loc[df['Segment'] == 'Consumer', 'Sales'].sum()"), {"answer": "460."})
+    a = Agent(llm, MemoryStore(), checkpointer=InMemorySaver(),
+              run=lambda path, c, **kw: ran.append(c) or run_code(path, c, **kw))
+    a.ask(shop, "Sales in 2017?", session="s")
+    out = a.ask(shop, "Only Consumer?", session="s")
+    assert not any("__class__" in c for c in ran) and out["carried"] == []
+    assert "earlier filter on Order Date is not applied" in out["answer"]      # and the user is told
+    assert run_code(shop, evil + "result = 1").status == "blocked"             # the sandbox entry checks again
