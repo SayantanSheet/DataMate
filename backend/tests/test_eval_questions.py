@@ -65,7 +65,10 @@ def test_v2_data_is_always_the_same_file(monkeypatch, tmp_path):
         assert len(d) == 2453 and len(questions_v2.QUESTIONS) == 20
         langs = collections.Counter(q.lang for q in questions_v2.QUESTIONS)
         assert langs == {"en": 15, "hi": 3, "bn": 2}
-        for q in questions_v2.QUESTIONS:
+        cases = questions_v2.CONVERSATIONS
+        assert collections.Counter(c.lang for c in cases) == {"en": 3, "hi": 1, "bn": 1}
+        assert all([t.id for t in c.turns] == [f"{c.id}.{i}" for i in (1, 2, 3)] for c in cases)
+        for q in [*questions_v2.QUESTIONS, *(t for c in cases for t in c.turns)]:
             assert detect_language(q.text) == q.lang and q.skill in SKILLS, q.id
             checks = q.reference(d)
             flat = [c for x in checks for c in (sum(x.options, ()) if isinstance(x, AnyOf) else (x,))]

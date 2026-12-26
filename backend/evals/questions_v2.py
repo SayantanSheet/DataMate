@@ -1,4 +1,4 @@
-"""HELD-OUT v2: 20 tricky questions on a synthetic dataset (make_v2_data.py).
+"""HELD-OUT v2: 20 tricky questions and 5 conversations on a synthetic dataset (make_v2_data.py).
 
 RULE: not run before Phase 6, then once. Never change a prompt because of this file.
 Where the wording allows two sensible readings, both are accepted (AnyOf).
@@ -9,7 +9,8 @@ from __future__ import annotations
 import pandas as pd
 
 from .questions_dev import MONTHS, Q, growth
-from .spec import AnyOf, AskBack, Items, Number, Pairs, Refuse, Winner
+from .questions_dev import top as top_n
+from .spec import AnyOf, AskBack, Conversation, Items, Number, Pairs, Refuse, Winner
 
 TOWNS = ("Marrowdale", "Oakhaven", "Pellbrook", "Quillport", "Tinsford")
 
@@ -156,4 +157,80 @@ QUESTIONS = [
       either(longest_type)),
     Q("V20", "bn", "filter", "২০২৪ সালে বুক করা কতগুলো booking বাতিল (Cancelled) হয়েছে? একই booking একবারই গুনবেন।",
       once(lambda d: [Number(int((in_year(d, 2024)["status"] == "Cancelled").sum()))])),
+]
+
+
+# --- conversations: written before the code that carries filters over -------------------------------
+# The file has no member type: member_no is filled for members and empty for everybody else.
+
+def booked(d, y, first, last):
+    x = in_year(d, y)
+    return x[x["booked_on"].dt.month.between(first, last)]
+
+
+def fees(d):
+    return [Number(d["fee"].sum())]
+
+
+def count(d):
+    return [Number(len(d))]
+
+
+def in_town(d, town):
+    return d[d["town"] == town]
+
+
+def of_members(d):
+    return d[d["member_no"].notna()]
+
+
+def richest_town(d):
+    return winner(d.groupby("town")["fee"].sum())
+
+
+def top_bikes(d, n):
+    return top_n(d.groupby("bike_type")["fee"].sum(), n, d, "bike_type")
+
+
+CONVERSATIONS = [
+    # a month range and a town; then the months are clearly removed and the town must stay
+    Conversation("W01", "en", (
+        Q("W01.1", "en", "filter", "What were the total fees of the bookings made from June to August 2024?",
+          either(lambda d: fees(booked(d, 2024, 6, 8)))),
+        Q("W01.2", "en", "filter", "Only for Oakhaven.",
+          either(lambda d: fees(in_town(booked(d, 2024, 6, 8), "Oakhaven")))),
+        Q("W01.3", "en", "filter", "Now for all years, not only those months.",
+          either(lambda d: fees(in_town(d, "Oakhaven")))))),
+    # members only; then another town replaces the first one and the member filter must stay
+    Conversation("W02", "en", (
+        Q("W02.1", "en", "filter", "How many bookings were made in Pellbrook?",
+          either(lambda d: count(in_town(d, "Pellbrook")))),
+        Q("W02.2", "en", "filter", "Just the ones made by members, so with a member number.",
+          either(lambda d: count(of_members(in_town(d, "Pellbrook"))))),
+        Q("W02.3", "en", "filter", "And in Tinsford?",
+          either(lambda d: count(of_members(in_town(d, "Tinsford"))))))),
+    # year and bike type; then the year is removed and the bike type must stay
+    Conversation("W03", "hi", (
+        Q("W03.1", "hi", "grouping", "2024 में की गई bookings में किस town की कुल fee सबसे ज़्यादा थी?",
+          either(lambda d: richest_town(in_year(d, 2024)))),
+        Q("W03.2", "hi", "filter", "सिर्फ़ E-bike के लिए?",
+          either(lambda d: richest_town(in_year(d, 2024)[lambda x: x["bike_type"] == "E-bike"]))),
+        Q("W03.3", "hi", "filter", "और सभी सालों को मिलाकर?",
+          either(lambda d: richest_town(d[d["bike_type"] == "E-bike"]))))),
+    # new months replace the old ones; the year was named only once and must stay, like the town
+    Conversation("W04", "bn", (
+        Q("W04.1", "bn", "filter", "২০২৫ সালের জানুয়ারি থেকে মার্চ পর্যন্ত কতগুলো booking করা হয়েছে?",
+          either(lambda d: count(booked(d, 2025, 1, 3)))),
+        Q("W04.2", "bn", "filter", "শুধু Marrowdale শহরে?",
+          either(lambda d: count(in_town(booked(d, 2025, 1, 3), "Marrowdale")))),
+        Q("W04.3", "bn", "filter", "আর এপ্রিল থেকে জুন পর্যন্ত?",
+          either(lambda d: count(in_town(booked(d, 2025, 4, 6), "Marrowdale")))))),
+    # a top 3 in one town; a year is added; then the town is removed, and top 3 and year must stay
+    Conversation("W05", "en", (
+        Q("W05.1", "en", "ranking", "Which 3 bike types had the highest total fees in Quillport, best first?",
+          either(lambda d: top_bikes(in_town(d, "Quillport"), 3))),
+        Q("W05.2", "en", "ranking", "Only bookings made in 2024, please.",
+          either(lambda d: top_bikes(in_town(in_year(d, 2024), "Quillport"), 3))),
+        Q("W05.3", "en", "ranking", "And overall, not just in Quillport?",
+          either(lambda d: top_bikes(in_year(d, 2024), 3))))),
 ]

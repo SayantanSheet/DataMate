@@ -31,7 +31,7 @@ from .spec import Conversation
 
 SETS = {"dev": {"superstore": [*questions_dev.QUESTIONS, *questions_followup.CONVERSATIONS]},
         "heldout": questions_heldout.SETS,
-        "heldout-v2": {"brindlewick": questions_v2.QUESTIONS}}
+        "heldout-v2": {"brindlewick": [*questions_v2.QUESTIONS, *questions_v2.CONVERSATIONS]}}
 ONCE = ("heldout", "heldout-v2")
 RUNS = ROOT / "outputs" / "evals"           # not in git: rows hold values from the datasets
 CACHE = ROOT / ".cache" / "evals"
