@@ -12,7 +12,7 @@ from datamate.store import MemoryStore
 from .test_agent import FakeLLM, code
 
 TYPES = {"Order Date": "date", "Region": "text", "Category": "text", "Sub-Category": "text",
-         "Segment": "text", "City": "text", "Customer": "text", "Sales": "number", "Discount": "number"}
+         "Segment": "text", "City": "text", "Customer": "text", "Sales": "number", "Discount": "number", "Units": "integer"}
 VALUES = {"Region": ["West", "East", "South", "Central"], "Category": ["Technology", "Furniture"],
           "Sub-Category": ["Phones", "Chairs"], "Segment": ["Consumer", "Corporate"], "City": ["Pune", "Agra"]}
 PROFILE = {"columns": [{"name": n, "type": t, **({"values": dict.fromkeys(VALUES[n], 1)} if n in VALUES else {})}
@@ -54,6 +54,7 @@ def keys(text):
     ("result = df[df['Discount'].notna()]['Discount'].mean()", set()),
     ("result = df[df['Sales'] > 0]['Sales'].mean()", set()),
     ("g = df.groupby('Region')['Sales'].sum().reset_index()\nresult = g[g['Sales'] > 500]", set()),
+    ("g = df.groupby('City', as_index=False)['Units'].sum()\nresult = g[g['Units'] > 50]", set()),
     ("g = df.groupby('Region')['Sales'].sum()\nresult = g.loc[g.idxmax()]", set()),
     ("result = (", set()),
 ])

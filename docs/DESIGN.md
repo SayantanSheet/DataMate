@@ -95,6 +95,19 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - The web app will draw the same JSON. For the CLI, kaleido saves a PNG with the installed Chrome: its own sandbox on, extensions off, network pointed at a dead proxy, no MathJax download. Without Chrome the answer still comes, with a note.
 - Hindi and Bengali need the Noto Sans fonts (`fonts-noto-core` on Ubuntu).
 
+## Web app (built in Phase 5)
+- **Local only:** the API listens on 127.0.0.1:8210 and the page on 127.0.0.1:3210; ClipMate uses 8000 and 3000. There is no login, so other websites open in the same browser must be kept out: CORS allows only our page, every change with another `Origin` is refused, and so is any other `Host` name (DNS rebinding).
+- **Upload** (`api/files.py`): the raw file is the request body, counted while it arrives, 50 MB at most. The type is decided by the bytes, not by the name. For .xlsx the zip directory is checked before anything is unpacked: total size, ratio, number of parts, macros, workbook type. The file gets a random name in `data/uploads`; the user's name is only shown as text. Reading happens in the unchanged sandbox.
+- **Progress** comes as server-sent events from one POST. If the page is closed, the question still finishes and is in the history. One question runs at a time.
+- **Chats** are in MongoDB: `sessions`, `questions` and the checkpointer collections. Each topic of a chat has its own memory thread, so "New topic" really knows nothing of the old filters. Deleting a chat deletes its threads, questions, cached profile and file. Cached model replies are found only by a hash of the prompt, so they stay until they expire (30 days).
+- The memory of a chat also expires after 30 days. The history stays, and the next question then starts a new topic and says so.
+- **No HTML from the model or the file:** the page uses only React text; Plotly labels are escaped by our code. A content security policy lets the page talk to the local API and nothing else.
+- **Plotly's toolbar** has a fixed list of buttons, because this version adds "Share chart", which uploads the data to plotly.com.
+- **CSV download:** text cells that start with `=`, `+`, `-` or `@` get an apostrophe, so a spreadsheet can't run them as formulas.
+- For Hindi and Bengali, code computes the axis steps and labels in lakh or crore; the drawn values are unchanged.
+- **Limit:** the sandbox still stops after 10 s. A simple 49 MB file with 1.2 million rows took 8.4 s here, so a wider or more complicated one near 50 MB may be refused as too slow.
+- **Tests:** the API with a fake model and the real sandbox (`tests/test_api.py`), the page in headless Chrome with scripted answers (`frontend/e2e/check.mjs`).
+
 ## Evals (built in Phase 3)
 - **DEV, 40 questions** on the main file (28 English, 8 Hindi, 4 Bengali). Its failures may be studied, and prompts may be changed because of them.
 - **HELD-OUT, 18 questions:** 10 on `train.csv` (7 English, 2 Hindi, 1 Bengali) and 8 on Palmer Penguins (CC0; 6 English, 1 Hindi, 1 Bengali). Run once, at the end; the runner refuses a second run. No prompt is changed because of it.
@@ -109,7 +122,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 
 ## Folders
 - `backend/datamate/`: `data/` (load, profile), `sandbox/` (AST check, bwrap, runner), `agent/` (graph, prompts, locks), `llm/`, `store.py`, `api/`, `cli.py`
-- `backend/tests/`, `backend/evals/`, `frontend/` (Phase 5), `scripts/`, `docs/`
+- `backend/tests/`, `backend/evals/`, `frontend/`, `scripts/`, `docs/`
 - Ignored by git: `data/`, `.env`, `.conda/`, `.cache/`, `temp/`, `uploads/`
 
 ## Install commands (start of Phase 1)

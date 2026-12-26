@@ -54,6 +54,11 @@ def _with_mentions(r: Reading, question: str, profile: dict) -> Reading:
     return replace(r, filters=[*r.filters, *extra])
 
 
+def filters_of(code: str, question: str, profile: dict) -> list[Filter]:
+    types = {c["name"]: c["type"] for c in profile["columns"]}
+    return _with_mentions(read(code, types), question, profile).filters
+
+
 def _is_applied(f: Filter, new: Reading, is_date: bool, values: list[str]) -> bool:
     """The new code still filters this column (with the old or a new value)."""
     same = [g for g in new.filters if g.column == f.column]

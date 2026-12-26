@@ -28,6 +28,10 @@ class LLMError(RuntimeError):
 class RateLimitError(LLMError):
     """The daily limit is used up (or the wait would be too long)."""
 
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after       # seconds until a model can be used again
+
 
 class AuthError(LLMError):
     """The API key was rejected: trying other models won't help."""
@@ -144,7 +148,9 @@ class LLM:
                 self.store.cache_set(key(model), data)
             return data, model, False
         if errors and all(isinstance(e, RateLimitError) for e in errors):
-            raise RateLimitError("all Groq models have reached their limits; try again later")
+            waits = [self._blocked_until[m] - self.clock() for m in self.models if m in self._blocked_until]
+            raise RateLimitError("all Groq models have reached their limits; try again later",
+                                 max(0.0, min(waits)) if waits else None)
         raise LLMError("all Groq models failed: " + "; ".join(str(e)[:150] for e in errors))
 
     def _ask_model(self, model: str, messages: list[dict], max_tokens: int, temperature: float,

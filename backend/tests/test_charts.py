@@ -131,3 +131,34 @@ def test_months_are_drawn_and_listed_in_calendar_order():
 def test_calendar_order(names, expected):
     rows = table(["n", "v"], *[(n, 1.0) for n in names])
     assert [r[0] for r in in_calendar_order(rows)["rows"]] == expected
+
+
+# --- lakh and crore ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("language,values,label,tick", [
+    ("hi", (725457.8, 391721.9), "7.25 लाख", "8 लाख"), ("bn", (725457.8, 391721.9), "7.25 লাখ", "8 লাখ"),
+    ("hi", (45000000.0, 9000000.0), "4.50 करोड़", "5 करोड़"), ("en", (725457.8, 391721.9), "725.5k", None)])
+def test_hindi_and_bengali_charts_use_lakh(language, values, label, tick):
+    import unicodedata
+    fig = build_figure(spec(), table(["Region", "Sales"], ("West", values[0]), ("East", values[1])), "", language)
+    axis = fig["layout"]["yaxis"]
+    assert unicodedata.normalize("NFC", label) in [unicodedata.normalize("NFC", t) for t in fig["data"][0]["text"]]
+    assert fig["data"][0]["y"] == list(values)                      # the values themselves are untouched
+    if tick:
+        assert unicodedata.normalize("NFC", axis["ticktext"][-1]) == unicodedata.normalize("NFC", tick)
+        assert axis["tickvals"][0] == 0 and axis["tickvals"][-1] >= values[0]
+        assert not any("k" in t for t in axis["ticktext"])
+    else:
+        assert "ticktext" not in axis
+
+
+def test_small_numbers_and_percent_stay_as_they_are():
+    small = build_figure(spec(), table(["Region", "Sales"], ("West", 72497.44), ("East", 500.0)), "", "hi")
+    assert small["data"][0]["text"] == ["72,497", "500"] and "ticktext" not in small["layout"]["yaxis"]
+    loss = build_figure(spec(), table(["Region", "Sales"], ("West", -250000.0), ("East", 500000.0)), "", "hi")
+    assert loss["layout"]["yaxis"]["tickvals"][0] <= -250000 and "0" in loss["layout"]["yaxis"]["ticktext"]
+
+
+def test_hover_text_is_the_exact_value_and_has_no_markup():
+    fig = build_figure(spec(), table(["Region", "Sales"], ("<b>West</b>", 725457.8), ("East", 1.0)), "", "hi")
+    assert fig["data"][0]["hovertext"][0] == "&lt;b&gt;West&lt;/b&gt;<br>725,457.80 (7.25 लाख)"

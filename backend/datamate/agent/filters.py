@@ -104,7 +104,7 @@ class _Resolver(ast.NodeTransformer):
     def _col(self, base: ast.AST, name: str) -> ast.AST | None:
         if name in self.derived:
             return copy.deepcopy(self.derived[name])
-        if name in self.types and (self.is_rows(base) or self.types[name] != "number"):
+        if name in self.types and (self.is_rows(base) or self.types[name] not in ("number", "integer")):
             return _column(name)       # a group's key means the same as the column of the rows
         return None
 

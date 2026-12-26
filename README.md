@@ -1,7 +1,7 @@
 # DataMate
 
 An AI data analyst: ask questions about a CSV or Excel file in English, Hindi or Bengali.
-Work in progress. Loading, sandbox, agent, evals, charts and follow-up questions are done; the web app is next. See [docs/DESIGN.md](docs/DESIGN.md).
+Work in progress. Loading, sandbox, agent, evals, charts, follow-up questions and the web app are done; CI and learning notes are next. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Setup (Linux)
 
@@ -12,6 +12,13 @@ Work in progress. Loading, sandbox, agent, evals, charts and follow-up questions
 
     cp .env.example .env             # add your Groq key and MongoDB URI
 
+    bash scripts/start.sh            # web app: http://127.0.0.1:3210 (Ctrl+C stops it)
+
+The web app needs Node.js 20.9 or newer. The first start installs the page's packages and builds it.
+It listens on this computer only (page 3210, API 8210) and has no login.
+
+On the command line:
+
     python -m datamate ask "data/Sample - Superstore.csv" "Which category made the most profit in 2017?" --show-code
     python -m datamate chat "data/Sample - Superstore.csv"      # follow-ups: "now only for the West region"
     python -m datamate chat book.xlsx --sheet 2                 # Excel: asks for the sheet if there are several
@@ -19,6 +26,9 @@ Work in progress. Loading, sandbox, agent, evals, charts and follow-up questions
     python -m datamate run "data/Sample - Superstore.csv" --code 'result = df["Profit"].sum()'
 
     cd backend && python -m pytest
+    cd frontend && npm run typecheck && npm test && npm run build && npm run e2e
+
+`npm run e2e` clicks through the page in headless Chrome with scripted answers, so it needs no Groq quota.
 
 Charts are saved in `outputs/charts/` and need Google Chrome or Chromium. If Chrome is missing, you still get the answer and the table.
 

@@ -8,6 +8,7 @@ import sys
 import uuid
 from pathlib import Path
 
+from .agent.indian import cell_text
 from .sandbox import SandboxUnavailable, list_sheets, profile_file, run_code
 from .sandbox.executor import cgroup_available, find_bwrap
 
@@ -37,7 +38,7 @@ def _show_profile(p: dict) -> None:
 def _table(result: object, limit: int = 20, language: str = "en") -> str:
     """A result as aligned text. For Hindi and Bengali big numbers are also shown in lakh/crore."""
     if isinstance(result, dict) and result.get("type") == "table":
-        rows = [[_cell(v, language) for v in r] for r in result["rows"][:limit]]
+        rows = [[cell_text(v, language) for v in r] for r in result["rows"][:limit]]
         head = [str(c) for c in result["columns"]]
         widths = [max(len(r[i]) for r in [head, *rows]) for i in range(len(head))]
         lines = ["  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)).rstrip()
@@ -49,21 +50,11 @@ def _table(result: object, limit: int = 20, language: str = "en") -> str:
         parts = []
         for k, v in result.items():
             nested = isinstance(v, dict)
-            parts.append(f"{k}:\n{_table(v, limit, language)}" if nested else f"{k}: {_cell(v, language)}")
+            parts.append(f"{k}:\n{_table(v, limit, language)}" if nested else f"{k}: {cell_text(v, language)}")
         return "\n".join(parts)
     if isinstance(result, list):
-        return "\n".join(_cell(v, language) for v in result[:limit])
-    return _cell(result, language)
-
-
-def _cell(v: object, language: str = "en") -> str:
-    if v is None:
-        return "-"
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        return str(v)
-    from .agent.indian import in_lakh
-    lakh = in_lakh(v, language)
-    return (f"{v:,.2f}" if isinstance(v, float) else str(v)) + (f" ({lakh})" if lakh else "")
+        return "\n".join(cell_text(v, language) for v in result[:limit])
+    return cell_text(result, language)
 
 
 def _show_answer(out: dict, show_code: bool, chart: str = "") -> None:
@@ -95,7 +86,7 @@ def _draw(out: dict) -> str:
     if not out["chart"]:
         return ""
     path = ROOT / "outputs" / "charts" / f"{out['_id'][:12]}.png"
-    problem = save_png(build_figure(out["chart"], out["result"], out["full_question"]), path)
+    problem = save_png(build_figure(out["chart"], out["result"], out["full_question"], out["language"]), path)
     return f"note: {problem}" if problem else f"chart: {path}"
 
 
@@ -250,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             p.add_argument("--code", required=True, help="code that sets `result`; '-' = stdin")
     sub.add_parser("doctor", help="check the sandbox layers")
+    web = sub.add_parser("serve", help="start the web API, on this computer only")
+    web.add_argument("--port", type=int, default=8210)
     args = ap.parse_args(argv)
 
     try:
@@ -258,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
             print("memory cgroup: " + ("OK" if cgroup_available()
                                        else "not available, using rlimits only"))
             return 0
+        if args.cmd == "serve":
+            from .api.serve import serve
+            return serve(args.port)
         sheet = args.sheet
         if Path(args.file).suffix.lower() == ".xlsx":
             sheet = _choose_sheet(args.file, args.sheet)

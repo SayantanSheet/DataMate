@@ -21,6 +21,16 @@ def in_lakh(value: float, language: str) -> str:
     return f"{value / (1e7 if big else 1e5):,.2f} {crore if big else lakh}"
 
 
+def cell_text(v: object, language: str = "en") -> str:
+    """A result value as people read it: 1,234.50, and lakh/crore for Hindi and Bengali."""
+    if v is None:
+        return "-"
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return str(v)
+    lakh = in_lakh(v, language)
+    return (f"{v:,.2f}" if isinstance(v, float) else str(v)) + (f" ({lakh})" if lakh else "")
+
+
 def add_lakh(answer: str, result: Any, language: str) -> str:
     """"22,97,200.86" -> "22,97,200.86 (22.97 लाख)", for numbers of the result only."""
     if language not in UNITS:

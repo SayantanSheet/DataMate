@@ -27,7 +27,7 @@ from ..sandbox.ast_check import check_code
 from ..store import Store, cache_key
 from . import prompts
 from .calendar_order import in_calendar_order
-from .carry import carry, scope_line
+from .carry import carry, filters_of, scope_line
 from .charts import check_chart
 from .indian import add_lakh
 from .labels import asked_count, bad_wording, drop_currency, fix_wording, mentioned, missing_labels
@@ -38,6 +38,9 @@ RETRY_TEMPERATURE = 0.3   # per failed try: at 0 a model may repeat the same mis
 MAX_HISTORY = 4       # earlier turns the LLM sees
 HISTORY_ROWS = 5
 PROFILE_VERSION = 2   # raise this when the profile format changes
+# what the user sees while a question is answered
+STAGES = {"profile": "profiling", "write_code": "writing", "check_code": "running", "run_code": "running",
+          "check_result": "checking", "write_answer": "answer", "check_answer": "answer"}
 
 LANGUAGES = {"en": "the language and script of the question", "hi": "Hindi (Devanagari script)",
              "bn": "Bengali (Bengali script)"}
@@ -147,19 +150,28 @@ def period_line(answer: str, result: Any, question: str, language: str) -> str:
     return f"\n{TEXT['period'][language]}: {dates[0]} – {dates[1]}"
 
 
+def file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def profile_key(path: Path, load_options: dict) -> str:
+    return cache_key("profile", [PROFILE_VERSION, file_digest(path), path.suffix, load_options])
+
+
 class Agent:
     def __init__(self, llm: LLM, store: Store, *, checkpointer: Any = None,
                  run: Callable[..., SandboxResult] = run_code,
                  describe: Callable[..., SandboxResult] = profile_file) -> None:
         self.llm, self.store, self.run, self.describe = llm, store, run, describe
         self.checkpointer = checkpointer
+        self._progress: Callable[[str, int], None] | None = None
         self.graph = self._build().compile(checkpointer=checkpointer)
 
     def _build(self) -> StateGraph:
         g = StateGraph(State)
         for name in ("profile", "write_code", "check_code", "run_code", "check_result",
                      "write_answer", "check_answer", "no_code", "give_up", "remember"):
-            g.add_node(name, getattr(self, f"_{name}"))
+            g.add_node(name, self._watched(name))
         g.add_edge(START, "profile")
         g.add_conditional_edges("profile", lambda s: "stop" if s.get("outcome") else "go",
                                 {"go": "write_code", "stop": END})
@@ -178,6 +190,27 @@ class Agent:
         g.add_edge("remember", END)
         return g
 
+    def _watched(self, name: str) -> Callable[[State], State]:
+        node, stage = getattr(self, f"_{name}"), STAGES.get(name)
+
+        def step(s: State) -> State:
+            if stage and self._progress:
+                tries = len(s.get("attempts") or []) if name != "profile" else 0
+                self._progress(stage, max(1, tries + (name == "write_code")))
+            return node(s)
+        return step
+
+    def describe_file(self, path: str | Path, load_options: dict) -> SandboxResult:
+        """The profile of a file, from the cache if the same bytes were profiled before."""
+        path = Path(path)
+        key = profile_key(path, load_options)
+        if hit := self.store.cache_get(key):
+            return SandboxResult("ok", result=hit)
+        res = self.describe(path, load_options=load_options)
+        if res.ok:
+            self.store.cache_set(key, res.result)
+        return res
+
     # -- nodes -------------------------------------------------------------------------
 
     def _profile(self, s: State) -> State:
@@ -187,9 +220,7 @@ class Agent:
                       "draft": "", "problem": "", "action": "", "code": "", "message": "",
                       "assumptions": "", "result": None, "chart": None, "chart_note": "",
                       "full_question": s["question"], "filters": [], "carried": [], "scope": "", "top": 0}
-        key = digest = ""
-        if path.is_file():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = file_digest(path) if path.is_file() else ""
         out["file_key"] = cache_key("file", [digest, s["load_options"]])
         if s.get("file_key") != out["file_key"]:
             history = []                  # another file or sheet: a new conversation
@@ -197,15 +228,11 @@ class Agent:
         out["language"] = detect_language(s["question"])
         if history and not re.search(r"[^\W\d_]", s["question"]):     # "2016?" has no language
             out["language"] = history[-1]["language"]
-        if digest:
-            key = cache_key("profile", [PROFILE_VERSION, digest, path.suffix, s["load_options"]])
-            if hit := self.store.cache_get(key):
-                return {**out, "profile": hit}
-        res = self.describe(path, load_options=s["load_options"])
+        res = self.describe_file(path, s["load_options"]) if digest else \
+            self.describe(path, load_options=s["load_options"])
         if not res.ok:
             return {**out, "outcome": "file_error", "answer_source": "code",
                     "answer": f"I can't use this file: {res.error}"}
-        self.store.cache_set(key, res.result)
         return {**out, "profile": res.result}
 
     def _write_code(self, s: State) -> State:
@@ -229,8 +256,11 @@ class Agent:
     def _check_code(self, s: State) -> State:
         problems = check_code(s["code"]) if s["code"] else ["the reply had no code"]
         before = next((h for h in reversed(s["history"]) if h["code"]), None)
-        if problems or not before:
-            return self._mark(s, "blocked" if problems else "checked", "; ".join(problems[:5]))
+        if problems:
+            return self._mark(s, "blocked", "; ".join(problems[:5]))
+        if not before:
+            used = filters_of(s["code"], s["full_question"], s["profile"])
+            return {**self._mark(s, "checked", ""), "filters": [f.label for f in used]}
         return self._keep_filters(s, before)
 
     def _keep_filters(self, s: State, before: dict) -> State:
@@ -368,9 +398,10 @@ class Agent:
     # -- entry point -------------------------------------------------------------------
 
     def ask(self, path: str | Path, question: str, load_options: dict | None = None,
-            session: str | None = None) -> dict:
+            session: str | None = None, progress: Callable[[str, int], None] | None = None) -> dict:
         """Answer one question. Returns a plain dict (also saved in the store).
-        Questions with the same `session` form a conversation (needs a checkpointer)."""
+        Questions with the same `session` form a conversation (needs a checkpointer).
+        `progress(stage, try)` is called before each step. One question at a time per Agent."""
         if session and not self.checkpointer:
             raise ValueError("a session needs a checkpointer")
         started, qid = time.monotonic(), uuid.uuid4().hex
@@ -380,7 +411,11 @@ class Agent:
                         "file_name": Path(path).name, "load_options": load_options or {}}
         config = {"configurable": {"thread_id": f"chat-{session}" if session else qid}, "recursion_limit": 40}
         extra = {"durability": "exit"} if self.checkpointer else {}   # one write, at the end
-        final = self.graph.invoke(state, config, **extra)
+        self._progress = progress
+        try:
+            final = self.graph.invoke(state, config, **extra)
+        finally:
+            self._progress = None
         out = {
             "_id": qid, "session": session, "file": final["file_name"], "question": final["question"],
             "full_question": final["full_question"], "filters": final["filters"], "carried": final["carried"],

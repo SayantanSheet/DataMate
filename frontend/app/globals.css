@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #191919;
+  --color-soft: #5f6368;
+  --color-line: #e4e6ea;
+  --color-panel: #f6f7f9;
+  --color-brand: #1f6fcb;
+  --color-brand-soft: #e9f1fb;
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif;
+}
+
+body {
+  color: var(--color-ink);
+  background: #fff;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}

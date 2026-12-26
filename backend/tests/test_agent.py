@@ -224,6 +224,17 @@ def test_mongodb_store_and_checkpointer(csv_file):
             llm = FakeLLM(code(GOOD, full_question=meaning), {"answer": "West sold 40.5."})
             last = Agent(llm, store, checkpointer=MongoDBSaver(store.client, name)).ask(csv_file, q, session="s")
         assert last["full_question"] == "Sales in the West?" and GOOD[:30] in llm.prompts[0][-1]["content"]
+        # the web app's chats: list, reopen, delete with everything that belongs to it
+        for sid, day in (("a", "2026-01-01"), ("b", "2026-01-02")):
+            store.save_session({"_id": sid, "updated_at": day})
+        assert [x["_id"] for x in store.list_sessions()] == ["b", "a"] and store.get_session("a")["_id"] == "a"
+        saver = MongoDBSaver(store.client, name)
+        assert [q["question"] for q in store.questions_of(["s"])] == ["Sales?", "And in the West?"]
+        store.delete_session("a", ["s"])
+        saver.delete_thread("chat-s")
+        assert store.get_session("a") is None and store.questions_of(["s"]) == []
+        assert store.db.checkpoints.count_documents({"thread_id": "chat-s"}) == 0
+        assert store.db.checkpoint_writes.count_documents({"thread_id": "chat-s"}) == 0
         store.cache_set(cache_key("t", 1), {"a": 1})
         assert store.cache_get(cache_key("t", 1)) == {"a": 1} and store.cache_get("nope") is None
     finally:

@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import html
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Any
 
 from .calendar_order import calendar_keys
+from .indian import UNITS, cell_text, in_lakh
 
 TYPES = ("line", "bar", "scatter")
 MAX_BARS, MAX_POINTS, MAX_COLORS, MAX_SCATTER_COLORS = 25, 200, 8, 3
@@ -118,13 +120,35 @@ def _title(name: str) -> str:
     return _text(text[:1].upper() + text[1:], 60)
 
 
-def compact(v: float, percent: bool = False) -> str:
+def compact(v: float, percent: bool = False, language: str = "en") -> str:
+    """12.3k or 1.2M; for Hindi and Bengali 7.25 लाख, and the plain number below 1 lakh."""
     if percent:
         return f"{v:,.1f}%"
+    if language in UNITS:
+        return in_lakh(v, language) or (f"{v:,.0f}" if float(v).is_integer() or abs(v) >= 1000 else f"{v:,.2f}")
     for size, unit in ((1e9, "B"), (1e6, "M"), (1e4, "k")):
         if abs(v) >= size:
             return f"{v / (1e3 if unit == 'k' else size):,.1f}{unit}"
     return f"{v:,.0f}" if float(v).is_integer() or abs(v) >= 1000 else f"{v:,.2f}"
+
+
+def _lakh_ticks(values: list[float], from_zero: bool, language: str) -> dict:
+    """Round axis steps in lakh or crore. Plotly's own number formats don't know them."""
+    low, high = min(values), max(values)
+    if from_zero:
+        low, high = min(low, 0), max(high, 0)
+    rough = (high - low or abs(high) or 1) / 5
+    size = 10 ** math.floor(math.log10(rough))
+    step = next(m * size for m in (1, 2, 2.5, 5, 10) if m * size >= rough * 0.999)
+    ticks = [i * step for i in range(math.floor(low / step), math.ceil(high / step) + 1)]
+    # one unit for the whole axis
+    divisor, unit = (1e7, UNITS[language][1]) if max(map(abs, ticks)) >= 1e7 else (1e5, UNITS[language][0])
+    return {"tickvals": ticks, "ticktext": ["0" if not t else f"{t / divisor:,.10g} {unit}" for t in ticks]}
+
+
+def _hover(name: Any, value: float | None, percent: bool, language: str, group: str = "") -> str:
+    shown = cell_text(value, language) + ("%" if percent and value is not None else "")
+    return "<br>".join(_text(t, 80) for t in (group, name, shown) if t != "")
 
 
 def _wrap(text: str, width: int) -> str:
@@ -137,7 +161,7 @@ def _wrap(text: str, width: int) -> str:
     return "<br>".join(html.escape(x, quote=False) for x in [*lines, line][:3])
 
 
-def build_figure(spec: dict, result: Any, title: str = "") -> dict:
+def build_figure(spec: dict, result: Any, title: str = "", language: str = "en") -> dict:
     """A Plotly figure as plain JSON. `spec` must come from check_chart."""
     kind, x, y, color = spec["type"], spec["x"], spec["y"], spec["color"]
     table = find_table(result, [n for n in (x, y, color) if n])
@@ -147,10 +171,13 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
     percent = bool(_PERCENT.search(y))
     # colours belong to names in alphabetical order, so sorting the table repaints nothing
     paint = {n: COLORS[i] for i, n in enumerate(sorted(names))}
-    value_axis = {"title": {"text": _title(y)}, "gridcolor": GRID, "zerolinecolor": MUTED,
+    value_axis = {"title": {"text": _title(y), "standoff": 12}, "gridcolor": GRID, "zerolinecolor": MUTED,
                   "tickformat": "~s" if max(abs(v) for v in ys if v is not None) >= 1e4 else ",",
                   "ticksuffix": "%" if percent else "", "automargin": True}
-    name_axis: dict[str, Any] = {"title": {"text": _title(x)}, "showgrid": False, "automargin": True}
+    numbers = [v for v in ys if v is not None]
+    if language in UNITS and not percent and max(map(abs, numbers)) >= 1e5:
+        value_axis |= _lakh_ticks(numbers, kind == "bar", language)
+    name_axis: dict[str, Any] = {"title": {"text": _title(x), "standoff": 12}, "showgrid": False, "automargin": True}
     layout: dict[str, Any] = {
         "width": 900, "height": 500, "paper_bgcolor": SURFACE, "plot_bgcolor": SURFACE,
         "font": {"family": FONT, "size": 14, "color": TEXT},
@@ -164,8 +191,8 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
         places = list(dict.fromkeys(map(str, xs)))
         labels = [_text(p) for p in places]
         flat = len(places) > 8 or max(map(len, labels)) > 14      # long names: horizontal bars
-        slot = 40 * max(1, len(names) * 0.6) if flat else 780 / len(places)
-        width = min(0.8, 24 * len(names) / slot) / len(names)
+        slot = 46 * max(1, len(names) * 0.6) if flat else 780 / len(places)
+        width = min(0.8, (30 if flat else 56) * len(names) / slot) / len(names)
         if flat:
             layout["height"] = int(170 + slot * len(places))
         for i, n in enumerate(names):
@@ -176,7 +203,8 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
                 "type": "bar", "name": _text(n), ("y" if flat else "x"): at, ("x" if flat else "y"): values,
                 "orientation": "h" if flat else "v", "width": width,
                 "marker": {"color": paint[n], "cornerradius": 4},
-                "text": [compact(v, percent) if v is not None else "" for v in values]
+                "hoverinfo": "text", "hovertext": [_hover(places[p], v, percent, language, n) for p, v in points],
+                "text": [compact(v, percent, language) if v is not None else "" for v in values]
                 if len(xs) <= 12 and (flat or len(names) == 1) else None,
                 "textposition": "outside", "cliponaxis": False, "constraintext": "none", "textangle": 0, "textfont": {"color": TEXT}})
         name_axis |= {"tickvals": list(range(len(places))), "ticktext": labels, "zeroline": False}
@@ -195,7 +223,9 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
                 points.sort(key=lambda p, at=at: at.get(p[0], p[0]))
             values = [b for _, b in points]
             trace = {"type": "scatter", "name": _text(n), "x": [a if _is_number(a) else _text(a) for a, _ in points],
-                     "y": values, "mode": "markers" if kind == "scatter" else "lines+markers",
+                     "y": values, "hoverinfo": "text",
+                     "hovertext": [_hover(cell_text(a) if isinstance(a, float) else a, b, percent, language, n)
+                                   for a, b in points], "mode": "markers" if kind == "scatter" else "lines+markers",
                      "line": {"color": paint[n], "width": 2},
                      "marker": {"color": paint[n], "size": 8, "line": {"color": SURFACE, "width": 1.5}}}
             if kind == "line":                        # only the last and the highest value
@@ -204,7 +234,7 @@ def build_figure(spec: dict, result: Any, title: str = "") -> dict:
                 trace |= {"mode": "lines+markers+text", "textposition": ["middle right" if i == len(values) - 1 else "top center"
                                                                                   for i in range(len(values))],
                           "textfont": {"color": TEXT}, "cliponaxis": False,
-                          "text": [compact(v, percent) if i in shown and v is not None and len(names) <= 4 else ""
+                          "text": [compact(v, percent, language) if i in shown and v is not None and len(names) <= 4 else ""
                                    for i, v in enumerate(values)]}
             data.append(trace)
         whole = all(isinstance(v, int) for v in xs)
