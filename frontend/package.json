@@ -4,14 +4,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3210",
+    "dev": "next dev -H 127.0.0.1 -p ${DATAMATE_WEB_PORT:-3210}",
     "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 3210",
+    "start": "next start -H 127.0.0.1 -p ${DATAMATE_WEB_PORT:-3210}",
     "typecheck": "tsc --noEmit",
     "test": "node --test lib/lib.test.ts",
     "e2e": "node e2e/check.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/ibm-plex-sans": "^6.0.0",
+    "@fontsource-variable/noto-sans-bengali": "^6.0.0",
+    "@fontsource-variable/noto-sans-devanagari": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "lucide-react": "^1.96.0",
     "next": "^16.5.3",
     "plotly.js-basic-dist-min": "^4.4.0",
     "react": "^19.3.1",

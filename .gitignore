@@ -25,5 +25,6 @@ __pycache__/
 # Node / Next.js
 node_modules/
 .next/
+.next-e2e/
 next-env.d.ts
 *.tsbuildinfo

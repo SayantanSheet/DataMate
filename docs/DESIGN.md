@@ -103,6 +103,10 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - The memory of a chat also expires after 30 days. The history stays, and the next question then starts a new topic and says so.
 - **No HTML from the model or the file:** the page uses only React text; Plotly labels are escaped by our code. A content security policy lets the page talk to the local API and nothing else.
 - **Plotly's toolbar** has a fixed list of buttons, because this version adds "Share chart", which uploads the data to plotly.com.
+- **Look:** own components on Tailwind tokens with a light and a dark value each; IBM Plex Sans and Mono, Noto Sans Devanagari and Bengali, all served by the page itself. A unit test checks the contrast of every text colour in both themes. Added packages: the fonts and `lucide-react` (icons).
+- **Numbers in the answer** are marked only if they are values of the result. With one or two, the first is highlighted; in a longer list all are bold and none is singled out.
+- **New chat** copies the file, so every chat owns its file and deleting one never breaks another.
+- **Addresses** come from `DATAMATE_...` settings (`.env.example`). For a deployment the allowed page and host names must be named; `*` is refused, because there is no login.
 - **CSV download:** text cells that start with `=`, `+`, `-` or `@` get an apostrophe, so a spreadsheet can't run them as formulas.
 - For Hindi and Bengali, code computes the axis steps and labels in lakh or crore; the drawn values are unchanged.
 - **Limit:** the sandbox still stops after 10 s. A simple 49 MB file with 1.2 million rows took 8.4 s here, so a wider or more complicated one near 50 MB may be refused as too slow.
@@ -122,7 +126,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 
 ## Folders
 - `backend/datamate/`: `data/` (load, profile), `sandbox/` (AST check, bwrap, runner), `agent/` (graph, prompts, locks), `llm/`, `store.py`, `api/`, `cli.py`
-- `backend/tests/`, `backend/evals/`, `frontend/`, `scripts/`, `docs/`
+- `backend/tests/`, `backend/evals/`, `frontend/`, `samples/`, `scripts/`, `docs/`
 - Ignored by git: `data/`, `.env`, `.conda/`, `.cache/`, `temp/`, `uploads/`
 
 ## Install commands (start of Phase 1)

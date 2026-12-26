@@ -13,8 +13,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from datamate.agent import Agent
 from datamate.api import files
-from datamate.api.app import create_app
+from datamate.api.app import SAMPLE, create_app, friendly
 from datamate.api.view import examples, tables
+from datamate.config import load_settings
 from datamate.llm import AuthError, RateLimitError
 from datamate.store import MemoryStore
 
@@ -324,3 +325,73 @@ def test_examples_fit_the_file():
     assert en == "Which Region has the highest total Sales?" and "Sales" in hi and "Sales" in bn
     assert "average rating" in examples(profile(("town", "text", 5), ("rating", "number", 5)))[0]["text"]
     assert examples(profile(("x", "text", 900)))[0]["text"] == "How many rows are there?"
+
+
+# --- sample data, new chat with the same file, settings ------------------------------------------
+
+def test_sample_data_is_the_generated_file(web):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_cafe_data", SAMPLE.with_name("make_cafe_data.py"))
+    made = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(made)
+    assert SAMPLE.read_bytes() == made.as_csv()
+    r = web.http.post("/api/sample")
+    assert r.status_code == 201 and r.json()["file"] == "cafe_sales.csv" and r.json()["profile"]["rows"] == 4000
+    types = {c["name"]: c["type"] for c in r.json()["profile"]["columns"]}
+    assert types["Order Date"] == "date" and types["Revenue (INR)"] == "number"
+    web.http.delete(f"/api/sessions/{r.json()['id']}")
+    assert SAMPLE.is_file() and not list(web.folder.iterdir())
+
+
+def test_a_new_chat_with_the_same_file_has_its_own_copy_and_no_memory(web):
+    old = web.upload().json()
+    assert old["asked"] is False
+    web.ask(old["id"], "Sales by region in 2017?", code(YEAR), {"answer": "West 725,000.50 and East 200,000."})
+    r = web.http.post(f"/api/sessions/{old['id']}/again")
+    new = r.json()
+    assert r.status_code == 201 and new["id"] != old["id"] and new["turns"] == [] and not new["asked"]
+    assert new["file"] == old["file"] and new["profile"] == old["profile"] and len(list(web.folder.iterdir())) == 2
+    assert [s["asked"] for s in web.http.get("/api/sessions").json()] == [False, True]
+    assert web.http.delete(f"/api/sessions/{old['id']}").status_code == 204
+    done = web.ask(new["id"], "Sales by region?", code("result = df.groupby('Region', as_index=False)['Sales'].sum()"),
+                   {"answer": "West 725,050.50 and East 200,070."})[-1]
+    assert done["type"] == "answer" and done["turn"]["filters"] == [] and done["turn"]["carried"] == []
+
+
+def test_a_new_chat_keeps_the_chosen_sheet(web):
+    book = xlsx(One=pd.DataFrame({"Region": ["West"], "Sales": [1.5]}), Two=pd.DataFrame({"City": ["Pune"], "Units": [3]}))
+    sid = web.upload(book, "a.xlsx").json()["id"]
+    web.http.post(f"/api/sessions/{sid}/source", json={"sheet": "Two"})
+    new = web.http.post(f"/api/sessions/{sid}/again").json()
+    assert new["sheet"] == "Two" and [c["name"] for c in new["profile"]["columns"]] == ["City", "Units"]
+
+
+def test_new_chat_and_sample_refuse_other_pages_and_unknown_chats(web):
+    assert web.http.post(f"/api/sessions/{'a' * 32}/again").status_code == 404
+    for path in ("/api/sample", f"/api/sessions/{'a' * 32}/again"):
+        assert web.http.post(path, headers={"origin": "https://evil.example"}).status_code == 403
+
+
+def test_web_settings_come_from_the_environment(monkeypatch, tmp_path):
+    for name in ("DATAMATE_API_PORT", "DATAMATE_WEB_PORT", "DATAMATE_WEB_ORIGINS", "DATAMATE_API_HOSTS"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("DATAMATE_WEB_PORT=4000\nDATAMATE_API_PORT=4001\n")
+    s = load_settings(env)
+    assert s.api_port == 4001 and s.web_origins == ("http://127.0.0.1:4000", "http://localhost:4000")
+    env.write_text("DATAMATE_WEB_ORIGINS=https://data.example/\nDATAMATE_API_HOSTS=api.data.example\n")
+    s = load_settings(env)
+    assert s.web_origins == ("https://data.example",) and s.api_hosts == ("api.data.example",)
+    app = create_app(lambda: Agent(FakeLLM(), MemoryStore(), checkpointer=InMemorySaver()), tmp_path / "u", s.web_origins, s.api_hosts)
+    with TestClient(app, base_url="http://api.data.example") as http:
+        assert http.post("/api/sample", headers={"origin": "https://data.example"}).status_code == 201
+        assert http.post("/api/sample", headers=HOME).status_code == 403
+        assert http.get("/api/health", headers={"host": "127.0.0.1"}).status_code == 400
+    env.write_text("DATAMATE_WEB_ORIGINS=*\n")
+    with pytest.raises(ValueError):
+        load_settings(env)
+
+
+def test_every_error_names_its_kind():
+    kinds = [friendly(e)["kind"] for e in (RateLimitError("x", 60), AuthError("x"), RuntimeError("x"))]
+    assert kinds == ["limit", "key", "server"]

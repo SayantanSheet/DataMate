@@ -15,7 +15,8 @@ Work in progress. Loading, sandbox, agent, evals, charts, follow-up questions an
     bash scripts/start.sh            # web app: http://127.0.0.1:3210 (Ctrl+C stops it)
 
 The web app needs Node.js 20.9 or newer. The first start installs the page's packages and builds it.
-It listens on this computer only (page 3210, API 8210) and has no login.
+It listens on this computer only (page 3210, API 8210) and has no login. Ports and addresses can be changed in `.env`.
+"Try sample data" loads `samples/cafe_sales.csv`: 4,000 orders of a café chain that does not exist, made by `samples/make_cafe_data.py`.
 
 On the command line:
 
@@ -28,7 +29,7 @@ On the command line:
     cd backend && python -m pytest
     cd frontend && npm run typecheck && npm test && npm run build && npm run e2e
 
-`npm run e2e` clicks through the page in headless Chrome with scripted answers, so it needs no Groq quota.
+`npm run e2e` clicks through the page in headless Chrome with scripted answers, so it needs no Groq quota. It uses its own ports and build folder; a running DataMate is not disturbed.
 
 Charts are saved in `outputs/charts/` and need Google Chrome or Chromium. If Chrome is missing, you still get the answer and the table.
 

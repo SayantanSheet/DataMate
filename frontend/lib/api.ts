@@ -1,7 +1,7 @@
 import { readEvents } from "./sse.ts";
+import { API } from "./site.ts";
 import type { AskEvent, Session, SessionInfo } from "./types.ts";
 
-const API = process.env.NEXT_PUBLIC_API ?? "http://127.0.0.1:8210";
 export const MAX_UPLOAD = 50 * 1024 * 1024;
 
 export class ApiError extends Error {
@@ -17,7 +17,7 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
   try {
     r = await fetch(API + path, { cache: "no-store", ...init });
   } catch {
-    throw new ApiError("DataMate's server does not answer. Is scripts/start.sh still running?", 0);
+    throw new ApiError("DataMate's server does not answer. Check that scripts/start.sh is still running.", 0);
   }
   if (r.ok) return r;
   const body = (await r.json().catch(() => null)) as { detail?: unknown } | null;
@@ -37,6 +37,10 @@ export const deleteSession = async (id: string) => void (await call(`/api/sessio
 export const newTopic = async (id: string) => (await (await call(`/api/sessions/${id}/topic`, json({}))).json()) as Session;
 export const setSource = async (id: string, source: { sheet?: string; date_order?: Record<string, string> }) =>
   (await (await call(`/api/sessions/${id}/source`, json(source))).json()) as Session;
+
+export const sample = async () => (await (await call("/api/sample", { method: "POST" })).json()) as Session;
+/** A fresh chat with the same file. */
+export const again = async (id: string) => (await (await call(`/api/sessions/${id}/again`, { method: "POST" })).json()) as Session;
 
 export async function upload(file: File): Promise<Session> {
   if (file.size > MAX_UPLOAD) throw new ApiError("The file is larger than 50 MB.", 413);

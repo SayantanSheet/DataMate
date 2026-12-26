@@ -1,25 +1,56 @@
 @import "tailwindcss";
+/* self-hosted fonts (OFL licence); browsers load only the parts a page needs */
+@import "@fontsource-variable/ibm-plex-sans/wght.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource-variable/noto-sans-devanagari/wght.css";
+@import "@fontsource-variable/noto-sans-bengali/wght.css";
 
 @theme {
-  --color-ink: #191919;
-  --color-soft: #5f6368;
-  --color-line: #e4e6ea;
-  --color-panel: #f6f7f9;
-  --color-brand: #1f6fcb;
-  --color-brand-soft: #e9f1fb;
-  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", system-ui, sans-serif;
+  /* light, dark. lib/lib.test.ts checks the contrast of these pairs */
+  --color-bg: light-dark(#ffffff, #121416);
+  --color-panel: light-dark(#f6f6f4, #191c1f);
+  --color-raised: light-dark(#ffffff, #1c2023);
+  --color-line: light-dark(#e4e4e0, #2d3237);
+  --color-edge: light-dark(#8b8f92, #6d757c);
+  --color-ink: light-dark(#17191b, #eceeef);
+  --color-soft: light-dark(#5a5f63, #a5acb2);
+  --color-accent: light-dark(#0b6670, #63c5cb);
+  --color-on-accent: light-dark(#ffffff, #0d2326);
+  --color-mark: light-dark(#d5eef0, #173d42);
+  --color-danger: light-dark(#a62b1f, #f39d92);
+  --color-danger-soft: light-dark(#fcf0ee, #2f1c1a);
+  --color-warn-soft: light-dark(#fdf4df, #30281a);
+  --color-code-word: light-dark(#7d3583, #d7a3de);
+  --color-code-text: light-dark(#25673a, #98d1a4);
+  --color-code-number: light-dark(#8d4500, #f0b67f);
+
+  --font-sans: "IBM Plex Sans Variable", "Noto Sans Devanagari Variable", "Noto Sans Bengali Variable", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "Noto Sans Devanagari Variable", "Noto Sans Bengali Variable", ui-monospace, monospace;
+
+  --animate-in: in 220ms ease-out;
+  --animate-breathe: breathe 1.6s ease-in-out infinite;
+  @keyframes in {
+    from { opacity: 0; transform: translateY(4px); }
+  }
+  @keyframes breathe {
+    50% { opacity: 0.35; }
+  }
 }
 
-body {
-  color: var(--color-ink);
-  background: #fff;
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@layer base {
+  body { background: var(--color-bg); color: var(--color-ink); }
+  button:not(:disabled), summary { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  /* Hindi and Bengali need more room above and below the line */
+  :lang(hi), :lang(bn) { line-height: 1.75; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 }
 
-button:not(:disabled) {
-  cursor: pointer;
-}
-
-:focus-visible {
-  outline: 2px solid var(--color-brand);
-  outline-offset: 2px;
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

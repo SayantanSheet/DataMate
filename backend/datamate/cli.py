@@ -242,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--code", required=True, help="code that sets `result`; '-' = stdin")
     sub.add_parser("doctor", help="check the sandbox layers")
     web = sub.add_parser("serve", help="start the web API, on this computer only")
-    web.add_argument("--port", type=int, default=8210)
+    web.add_argument("--port", type=int, help="default: DATAMATE_API_PORT or 8210")
     args = ap.parse_args(argv)
 
     try:

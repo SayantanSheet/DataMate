@@ -19,6 +19,9 @@ class Settings:
     mongodb_uri: str = field(default="", repr=False)
     mongodb_db: str = "datamate"
     models: tuple[str, ...] = tuple(DEFAULT_MODELS.split(","))
+    api_port: int = 8210
+    web_origins: tuple[str, ...] = ()      # pages that may use the API; empty = the local page
+    api_hosts: tuple[str, ...] = ("127.0.0.1", "localhost")
 
 
 def load_settings(path: Path = ROOT / ".env") -> Settings:
@@ -27,5 +30,13 @@ def load_settings(path: Path = ROOT / ".env") -> Settings:
     def get(name: str, default: str = "") -> str:
         return (env.get(name) or "").strip() or default
 
-    models = tuple(m.strip() for m in get("GROQ_MODELS", DEFAULT_MODELS).split(",") if m.strip())
-    return Settings(get("GROQ_API_KEY"), get("MONGODB_URI"), get("MONGODB_DB", "datamate"), models)
+    def many(name: str, default: str) -> tuple[str, ...]:
+        return tuple(x.strip().rstrip("/") for x in get(name, default).split(",") if x.strip())
+
+    web_port = int(get("DATAMATE_WEB_PORT", "3210"))
+    origins = many("DATAMATE_WEB_ORIGINS", f"http://127.0.0.1:{web_port},http://localhost:{web_port}")
+    if "*" in origins:
+        raise ValueError("DATAMATE_WEB_ORIGINS must name the page, '*' is not allowed: there is no login")
+    return Settings(get("GROQ_API_KEY"), get("MONGODB_URI"), get("MONGODB_DB", "datamate"),
+                    many("GROQ_MODELS", DEFAULT_MODELS), int(get("DATAMATE_API_PORT", "8210")), origins,
+                    many("DATAMATE_API_HOSTS", "127.0.0.1,localhost"))

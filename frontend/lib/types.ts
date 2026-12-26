@@ -39,7 +39,7 @@ export type Turn = {
   models: string[];
   seconds: number;
 };
-export type SessionInfo = { id: string; title: string; file: string; updated_at: string };
+export type SessionInfo = { id: string; title: string; file: string; updated_at: string; asked: boolean };
 export type Session = SessionInfo & {
   size: number;
   sheets: string[];
@@ -56,4 +56,5 @@ export type AskEvent =
   | { type: "wait"; seconds: number }
   | { type: "note"; message: string }
   | { type: "answer"; turn: Turn; title: string }
-  | { type: "error"; message: string; retry_after?: number };
+  | { type: "error"; kind: ErrorKind; message: string; retry_after?: number };
+export type ErrorKind = "limit" | "key" | "model" | "sandbox" | "database" | "server" | "offline" | "file" | "request";

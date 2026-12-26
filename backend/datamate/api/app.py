@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import shutil
 import threading
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,7 +36,8 @@ from .files import MAX_UPLOAD, UploadError, display_name, save_upload, stored_pa
 
 log = logging.getLogger(__name__)
 UPLOADS = ROOT / "data" / "uploads"
-WEB_PORT = 3210
+SAMPLE = ROOT / "samples" / "cafe_sales.csv"
+LOCAL = ("http://127.0.0.1:3210", "http://localhost:3210")
 HEARTBEAT = 15.0
 
 
@@ -49,24 +51,24 @@ class Source(BaseModel):
 
 
 def friendly(e: Exception) -> dict:
-    """An error as one clear sentence. Raw messages stay in the log."""
+    """An error as one clear sentence, and its kind for the page. Raw messages stay in the log."""
     if isinstance(e, RateLimitError):
         if e.retry_after is None:
-            return {"type": "error", "message": "The Groq limit is reached. Try again later."}
+            return {"type": "error", "kind": "limit", "message": "The Groq limit is reached. Try again later."}
         minutes = max(1, round(e.retry_after / 60 + 0.49))
         when = f"{minutes} minute{'s' * (minutes > 1)}" if minutes < 90 else f"{round(minutes / 60)} hours"
-        return {"type": "error", "retry_after": round(e.retry_after),
+        return {"type": "error", "kind": "limit", "retry_after": round(e.retry_after),
                 "message": f"The daily Groq limit is reached. Try again in about {when}."}
     if isinstance(e, AuthError):
-        return {"type": "error", "message": "Groq did not accept the API key. Check GROQ_API_KEY in .env."}
+        return {"type": "error", "kind": "key", "message": "Groq did not accept the API key. Check GROQ_API_KEY in .env."}
     if isinstance(e, LLMError):
-        return {"type": "error", "message": "The language model did not give a usable reply. Please try again."}
+        return {"type": "error", "kind": "model", "message": "The language model did not give a usable reply. Please try again."}
     if isinstance(e, SandboxUnavailable):
-        return {"type": "error", "message": "The sandbox (bubblewrap) can't start, so no code is run. "
+        return {"type": "error", "kind": "sandbox", "message": "The sandbox (bubblewrap) can't start, so no code is run. "
                                             "Run: python -m datamate doctor"}
     if isinstance(e, PyMongoError):
-        return {"type": "error", "message": "The database can't be reached. Check your connection and try again."}
-    return {"type": "error", "message": "Something went wrong. Details are in the terminal."}
+        return {"type": "error", "kind": "database", "message": "The database can't be reached. Check your connection and try again."}
+    return {"type": "error", "kind": "server", "message": "Something went wrong. Details are in the terminal."}
 
 
 class Chats:
@@ -147,6 +149,25 @@ class Chats:
             path.unlink(missing_ok=True)
             raise
 
+    def copy_file(self, source: Path) -> Path:
+        """Every chat owns its file, so deleting one chat never breaks another."""
+        self.uploads.mkdir(parents=True, exist_ok=True)
+        path = self.uploads / f"{uuid.uuid4().hex}{source.suffix}"
+        shutil.copyfile(source, path)
+        path.chmod(0o600)
+        return path
+
+    def again(self, s: dict) -> dict:
+        """A fresh chat with the same file, sheet and date order."""
+        path = self.copy_file(self.path(s))
+        new = {"_id": uuid.uuid4().hex, "title": s["file"]["name"], "created_at": datetime.now(UTC).isoformat(),
+               "file": {**s["file"], "stored": path.name}, "topics": [s["topics"][-1]], "profile": s["profile"]}
+        try:
+            return self.save(new)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+
     def asked(self, s: dict) -> list[dict]:
         return self.store.questions_of(self.threads(s))
 
@@ -182,7 +203,8 @@ class Chats:
     # -- views
 
     def summary(self, s: dict) -> dict:
-        return {"id": s["_id"], "title": s["title"], "file": s["file"]["name"], "updated_at": s["updated_at"]}
+        return {"id": s["_id"], "title": s["title"], "file": s["file"]["name"], "updated_at": s["updated_at"],
+                "asked": s["title"] != s["file"]["name"]}
 
     def full(self, s: dict) -> dict:
         busy = self.running
@@ -251,8 +273,8 @@ def chats_of(request: Request) -> Chats:
 Use = Annotated[Chats, Depends(chats_of)]
 
 
-def create_app(open_agent: Callable[[], Agent], uploads: Path = UPLOADS, web_port: int = WEB_PORT) -> FastAPI:
-    origins = [f"http://127.0.0.1:{web_port}", f"http://localhost:{web_port}"]
+def create_app(open_agent: Callable[[], Agent], uploads: Path = UPLOADS, origins: Sequence[str] = LOCAL,
+               hosts: Sequence[str] = ("127.0.0.1", "localhost")) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -275,8 +297,8 @@ def create_app(open_agent: Callable[[], Agent], uploads: Path = UPLOADS, web_por
             return JSONResponse({"detail": "This page may not use DataMate."}, 403)
         return await call_next(request)
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
-    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "DELETE"],
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(hosts))
+    app.add_middleware(CORSMiddleware, allow_origins=list(origins), allow_methods=["GET", "POST", "DELETE"],
                        allow_headers=["Content-Type"])
 
     @app.exception_handler(UploadError)
@@ -309,6 +331,15 @@ def create_app(open_agent: Callable[[], Agent], uploads: Path = UPLOADS, web_por
         shown = display_name(name)
         path = await save_upload(request.stream(), shown, chats.uploads)
         return chats.full(await run_in_threadpool(chats.create, path, shown))
+
+    @app.post("/api/sample", status_code=201)
+    def sample(chats: Use) -> dict:
+        """A chat with the fictional café data that comes with DataMate."""
+        return chats.full(chats.create(chats.copy_file(SAMPLE), SAMPLE.name))
+
+    @app.post("/api/sessions/{sid}/again", status_code=201)
+    def again(sid: str, chats: Use) -> dict:
+        return chats.full(chats.again(chats.get(sid)))
 
     @app.get("/api/sessions")
     def sessions(chats: Use) -> list[dict]:
