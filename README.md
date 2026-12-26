@@ -24,7 +24,10 @@ Charts are saved in `outputs/charts/` and need Google Chrome or Chromium. If Chr
 
 ## Evals
 
-58 questions with hand-written pandas answers, graded in code. DEV 40/40, HELD-OUT 17/18: see the [report](docs/evals/phase3.md) and its limits.
+Questions with hand-written pandas answers, graded in code:
+
+- DEV, 40 single questions: 40/40. HELD-OUT, 18 questions, run once: 17/18 ([report](docs/evals/phase3.md)).
+- DEV, 16 follow-up turns in 6 conversations: 14/16, then 16/16 after a fix made for the two failures ([report](docs/evals/phase4.md)).
 
     cd backend && python -m evals run dev --label my-run && python -m evals report dev my-run
 
