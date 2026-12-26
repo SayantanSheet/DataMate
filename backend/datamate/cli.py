@@ -188,6 +188,8 @@ def _chat(args: argparse.Namespace, opts: dict) -> int:
                     continue
                 if last["full_question"] != question:
                     print(f"(understood as: {last['full_question']})")
+                if last["filters"]:
+                    print(f"(filters used: {'; '.join(last['filters'])})")
                 _show_answer(last, args.show_code, "" if args.no_chart else _draw(last))
                 if last["outcome"] == "file_error":
                     return 1

@@ -104,7 +104,8 @@ def test_contacts_stay_hidden_in_the_history(tmp_path):
 
 
 def test_a_question_without_letters_keeps_the_language(csv_file):
-    a, _ = agent(code(GOOD), {"answer": "West में 40.5 बिक्री हुई।"}, code(GOOD), {"answer": "West में 40.5।"})
+    a, _ = agent(code(GOOD), {"answer": "West में 40.5 बिक्री हुई।"},
+                 code("y = 2025\n" + GOOD), {"answer": "West में 40.5।"})
     a.ask(csv_file, "2024 में बिक्री?", session="s")
     assert a.ask(csv_file, "2025?", session="s")["language"] == "hi"
 

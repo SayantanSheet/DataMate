@@ -27,9 +27,10 @@ from ..sandbox.ast_check import check_code
 from ..store import Store, cache_key
 from . import prompts
 from .calendar_order import in_calendar_order
+from .carry import carry, scope_line
 from .charts import check_chart
 from .indian import add_lakh
-from .labels import bad_wording, drop_currency, fix_wording, missing_labels
+from .labels import asked_count, bad_wording, drop_currency, fix_wording, mentioned, missing_labels
 from .numbers import DIGITS, _collect, unsupported_numbers
 
 MAX_TRIES = 3
@@ -81,8 +82,12 @@ class State(TypedDict, total=False):
     chart_note: str        # why a proposed chart was dropped
     # kept between the questions of one session by the checkpointer:
     file_key: str          # the file the conversation is about
-    history: list[dict]    # {question, full_question, language, code, result, outcome, answer}
+    history: list[dict]    # {question, full_question, language, code, result, outcome, answer, top}
     full_question: str     # the question with what it takes over from the conversation
+    filters: list[str]     # what the code filters by, read from the code
+    carried: list[str]     # those of them that code put back
+    scope: str             # a line that names the filters that no longer apply
+    top: int               # "top 3" of this question or the one it follows
 
 
 def detect_language(text: str) -> str:
@@ -181,7 +186,7 @@ class Agent:
         out: State = {"attempts": [], "rewrites": 0, "outcome": "", "answer": "", "answer_source": "",
                       "draft": "", "problem": "", "action": "", "code": "", "message": "",
                       "assumptions": "", "result": None, "chart": None, "chart_note": "",
-                      "full_question": s["question"]}
+                      "full_question": s["question"], "filters": [], "carried": [], "scope": "", "top": 0}
         key = digest = ""
         if path.is_file():
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -223,7 +228,34 @@ class Agent:
 
     def _check_code(self, s: State) -> State:
         problems = check_code(s["code"]) if s["code"] else ["the reply had no code"]
-        return self._mark(s, "blocked" if problems else "checked", "; ".join(problems[:5]))
+        before = next((h for h in reversed(s["history"]) if h["code"]), None)
+        if problems or not before:
+            return self._mark(s, "blocked" if problems else "checked", "; ".join(problems[:5]))
+        return self._keep_filters(s, before)
+
+    def _keep_filters(self, s: State, before: dict) -> State:
+        """A follow-up keeps the filters of the question before it (carry.py)."""
+        c = carry(s["code"], s["question"], s["full_question"], s["profile"], before)
+        earlier = [a["status"] for a in s["attempts"][:-1]]
+        if c.problems and "filters" not in earlier and len(s["attempts"]) < MAX_TRIES:
+            return self._mark(s, "filters", " ".join(c.problems))        # the model gets one chance
+        restored, lost = c.restored, c.lost
+        if restored and s["carried"] and "bad_result" in earlier:
+            restored, lost = [], [*lost, *restored]         # with it nothing is left: leave it out and say so
+        code = c.code if restored else s["code"]
+        if restored and check_code(code):
+            code, restored, lost = s["code"], [], [*lost, *restored]
+        full, add = s["full_question"], [f.label for f in restored
+                                         if not all(mentioned(v, s["full_question"]) for v in f.values_shown)]
+        if c.top and asked_count(full) != c.top:
+            add.append(f"top {c.top}")
+        if add:
+            full = f"{full} ({'; '.join(add)})"
+        attempts = [*s["attempts"][:-1], {**s["attempts"][-1], "code": code}]
+        kept = [f for f in c.filters if f not in c.restored or f in restored]
+        return {**self._mark({**s, "attempts": attempts}, "checked", ""), "code": code, "full_question": full,
+                "filters": [f.label for f in kept], "carried": [f.label for f in restored], "top": c.top,
+                "scope": scope_line(c.removed, lost, c.new_topic, s["language"])}
 
     def _run_code(self, s: State) -> State:
         res = self.run(s["path"], s["code"], load_options=s["load_options"])
@@ -257,11 +289,11 @@ class Agent:
                        "without a minus sign.")
         if not problem:
             period = period_line(s["draft"], s["result"], s["full_question"], s["language"])
-            return {"answer": add_lakh(s["draft"], s["result"], s["language"]) + period,
+            return {"answer": add_lakh(s["draft"], s["result"], s["language"]) + period + s["scope"],
                     "answer_source": "llm", "outcome": "answered", "problem": ""}
         if s["rewrites"] < 1:
             return {"rewrites": s["rewrites"] + 1, "problem": problem}
-        return {"answer": TEXT["result"][s["language"]], "answer_source": "code",
+        return {"answer": TEXT["result"][s["language"]] + s["scope"], "answer_source": "code",
                 "outcome": "answered", "problem": problem}
 
     def _no_code(self, s: State) -> State:
@@ -285,7 +317,7 @@ class Agent:
                 t["rows"] = t["rows"][:HISTORY_ROWS]
         turn = {"question": s["question"], "full_question": s["full_question"], "language": s["language"],
                 "code": s["code"] if s["outcome"] == "answered" else "", "result": view,
-                "outcome": s["outcome"], "answer": s["answer"]}
+                "outcome": s["outcome"], "answer": s["answer"], "top": s["top"]}
         return {"history": [*s["history"], turn][-MAX_HISTORY:]}
 
     # -- helpers -----------------------------------------------------------------------
@@ -309,7 +341,7 @@ class Agent:
         if not text:
             return "The answer was empty."
         # numbers the user typed earlier in the session count as given ("and in the West?")
-        typed = " ".join([*(h["question"] for h in s["history"]), s["question"]])
+        typed = " ".join([*(h["question"] for h in s["history"]), s["question"], *s["carried"]])
         if bad := unsupported_numbers(text, evidence, typed):
             return (f"These numbers are not in the result: {', '.join(bad)}. Use only numbers from "
                     "the result, and do not calculate new ones.")
@@ -351,7 +383,7 @@ class Agent:
         final = self.graph.invoke(state, config, **extra)
         out = {
             "_id": qid, "session": session, "file": final["file_name"], "question": final["question"],
-            "full_question": final["full_question"],
+            "full_question": final["full_question"], "filters": final["filters"], "carried": final["carried"],
             "language": final["language"], "outcome": final["outcome"],
             "answer": final["answer"], "answer_source": final["answer_source"],
             "rejected_answer": final.get("draft", "") if final.get("problem") else "",
