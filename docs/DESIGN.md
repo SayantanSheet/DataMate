@@ -150,7 +150,7 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - Security tests: forbidden import, reading outside the copy, network, endless loop, memory bomb, writing outside the output folder, injection cell, and escape tricks such as `().__class__.__bases__[0].__subclasses__()`. Each attack is also run with the AST check off, to prove bubblewrap stops it alone.
 - Done when all tests pass and `profile` reproduces the numbers above for both files. Commit, then stop for your review.
 
-## CI and the sandbox (planned, built in Phase 6)
+## CI and the sandbox
 - **Problem:** Ubuntu 23.10 and later can block unprivileged user namespaces through AppArmor (`kernel.apparmor_restrict_unprivileged_userns=1`). bubblewrap needs them, so on GitHub's runners it may be missing or fail with a permission error.
 - **Plan A, preferred:** run the real sandbox tests in CI. Install bubblewrap with apt, then allow it on the throwaway runner with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. This lowers a protection, so it is only for CI, never for a user's machine. `python -m datamate doctor` runs next and must succeed.
 - **Plan B, if A stops working:** skip only the tests that start bubblewrap, with the reason shown in the test summary. AST, loader, agent and number-check tests still run. A skip must be requested with an explicit setting; by default a missing sandbox is a failure, so tests can't disappear unnoticed.

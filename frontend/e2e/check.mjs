@@ -248,7 +248,7 @@ try {
   await click("footer a", "How it works");
   await until("about page", async () => (await text("h1")).includes("Every number"));
   const about = await text("main");
-  check("about page: title and honest numbers", (await js("return document.title")) === "How it works | DataMate" && ["40/40", "14/16", "17/18", "not been run yet"].every((x) => about.includes(x)));
+  check("about page: title and honest numbers", (await js("return document.title")) === "How it works | DataMate" && ["40/40", "14/16", "17/18", "19/20", "4/5"].every((x) => about.includes(x)));
   await shot("14-about");
   await p.size(390, 844, true);
   check("about page fits a phone", await js("return document.documentElement.scrollWidth <= innerWidth"));

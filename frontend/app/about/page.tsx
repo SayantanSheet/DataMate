@@ -23,6 +23,8 @@ const SCORES = [
   { score: "40/40", name: "Development questions", note: "Single questions in English, Hindi and Bengali. DataMate was improved with this set, so a high score is expected. The first run was 39/40." },
   { score: "14/16", name: "Follow-up questions, before a fix", note: "The model twice forgot the year from the question before. Code now restores lost filters, which gives 16/16 on the same questions. That is not a fresh test." },
   { score: "17/18", name: "Held-out questions, run once", note: "Never used for tuning. The one failure was a sandbox bug. It is fixed, but the score stays as measured." },
+  { score: "19/20", name: "Second held-out set, run once", note: "Single questions about messy, fictional data, asked to the final version. The one failure is a reference answer that was too strict. The score stays as measured." },
+  { score: "4/5", name: "Held-out conversations, run once", note: "Every turn must be right (12 of 15 were). In the failed one, different spellings of a town were not added together, so the total was too low." },
 ];
 const STACK = [
   ["Agent", "Python, LangGraph, pandas"], ["Model", "gpt-oss-120b on Groq"], ["Sandbox", "Python AST check, bubblewrap, rlimits, cgroups"],
@@ -30,7 +32,8 @@ const STACK = [
 ];
 const LIMITS = [
   "It answers from one file or sheet at a time and can't join files.",
-  "The number check proves that a number was computed. It can't prove that the question was understood correctly, so the filters and the code are always shown.",
+  "The number check proves that a number was computed. It can't prove that the question was understood correctly, so the filters and the code are shown. The filter line can miss some date ranges; the code is always complete.",
+  "Different spellings of the same name are not always added together.",
   "Files near 50 MB can hit the 10-second limit. The page shows at most 200 rows of a result; the CSV has all of them, up to 20 MB.",
   "It is built for one person on one computer. There is no login.",
   "Column names, a few sample rows and small results are sent to Groq. The free plan has daily and per-minute limits.",
@@ -86,7 +89,7 @@ export default function About() {
         </Section>
 
         <Section title="How well it does">
-          <dl className="grid gap-8 md:grid-cols-3">
+          <dl className="grid gap-8 sm:grid-cols-2 md:grid-cols-3">
             {SCORES.map((s) => (
               <div key={s.name} className="flex flex-col gap-2">
                 <dt className="order-2 font-semibold">{s.name}</dt>
@@ -96,8 +99,8 @@ export default function About() {
             ))}
           </dl>
           <div className="max-w-[70ch] space-y-3 text-soft">
-            <p>These sets are small. For 17/18, the 95% interval runs from about 74% to 99%. One of the two held-out files comes from the same shop as the development data, and all questions were written inside this project, not by outside users.</p>
-            <p>A second held-out set, made for follow-up questions, is written and locked. It has not been run yet.</p>
+            <p>These sets are small. For 19/20, the 95% interval runs from about 76% to 99%, and for 4/5 from 38% to 96%. One file of the first held-out set comes from the same shop as the development data.</p>
+            <p>The questions were drafted with the AI coding assistant that also helped to build DataMate, not by outside users.</p>
           </div>
         </Section>
 
