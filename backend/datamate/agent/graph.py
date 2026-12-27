@@ -31,6 +31,7 @@ from .carry import carry, filters_of, scope_line
 from .charts import check_chart
 from .indian import add_lakh
 from .labels import asked_count, bad_wording, drop_currency, fix_wording, mentioned, missing_labels
+from .messy import combined, notes
 from .numbers import DIGITS, _collect, unsupported_numbers
 from .trends import fix_trend
 
@@ -38,7 +39,7 @@ MAX_TRIES = 3
 RETRY_TEMPERATURE = 0.3   # per failed try: at 0 a model may repeat the same mistake
 MAX_HISTORY = 4       # earlier turns the LLM sees
 HISTORY_ROWS = 5
-PROFILE_VERSION = 2   # raise this when the profile format changes
+PROFILE_VERSION = 3   # raise this when the profile format changes
 # what the user sees while a question is answered
 STAGES = {"profile": "profiling", "write_code": "writing", "check_code": "running", "run_code": "running",
           "check_result": "checking", "write_answer": "answer", "check_answer": "answer"}
@@ -73,6 +74,7 @@ class State(TypedDict, total=False):
     code: str
     message: str
     assumptions: str
+    keep_spellings: bool   # the question is about the spellings themselves (messy.py)
     attempts: list[dict]   # {code, status, error, model, cached}
     last_run: dict
     result: Any
@@ -218,7 +220,7 @@ class Agent:
         path, history = Path(s["path"]), s.get("history") or []
         # everything of this question starts empty: a session's state still holds the last one
         out: State = {"attempts": [], "rewrites": 0, "outcome": "", "answer": "", "answer_source": "",
-                      "draft": "", "problem": "", "action": "", "code": "", "message": "",
+                      "draft": "", "problem": "", "action": "", "code": "", "message": "", "keep_spellings": False,
                       "assumptions": "", "result": None, "chart": None, "chart_note": "",
                       "full_question": s["question"], "filters": [], "carried": [], "scope": "", "top": 0}
         digest = file_digest(path) if path.is_file() else ""
@@ -247,6 +249,7 @@ class Agent:
             action = "code"
         out: State = {"action": action, "code": code.strip(),
                       "message": str(data.get("message") or ""),
+                      "keep_spellings": data.get("keep_spellings") is True,
                       "assumptions": str(data.get("assumptions") or "")[:500],
                       "full_question": self._full_question(data.get("full_question"), s)}
         if action == "code":
@@ -290,8 +293,10 @@ class Agent:
                 "scope": scope_line(c.removed, lost, c.new_topic, s["language"])}
 
     def _run_code(self, s: State) -> State:
-        res = self.run(s["path"], s["code"], load_options=s["load_options"])
-        return {**self._mark(s, res.status, res.error), "result": in_calendar_order(res.result)}
+        code = combined(s["code"], s["profile"], s["keep_spellings"])
+        res = self.run(s["path"], code, load_options=s["load_options"])
+        ran = {**s, "attempts": [*s["attempts"][:-1], {**s["attempts"][-1], "code": code}]}
+        return {**self._mark(ran, res.status, res.error), "result": in_calendar_order(res.result)}
 
     def _check_result(self, s: State) -> State:
         problem = result_problem(s["result"])
@@ -427,6 +432,8 @@ class Agent:
             "answer": final["answer"], "answer_source": final["answer_source"],
             "rejected_answer": final.get("draft", "") if final.get("problem") else "",
             "number_check": final.get("problem", ""), "rewrites": final["rewrites"],
+            "data_notes": notes(final["code"], final["profile"], final["keep_spellings"], final["full_question"],
+                                final["result"], final["language"]) if final["outcome"] == "answered" else [],
             "assumptions": final.get("assumptions", ""), "result": final.get("result"),
             "chart": final["chart"] if final["answer_source"] == "llm" else None,
             "chart_note": final["chart_note"],

@@ -73,6 +73,7 @@ def turn(out: dict) -> dict:
     return {
         "id": out["_id"], "topic": topic_of(out), "question": out["question"],
         "understood": out["full_question"], "filters": out.get("filters") or [], "carried": out.get("carried") or [],
+        "data_notes": out.get("data_notes") or [],
         "outcome": out["outcome"], "answer": out["answer"], "replaced": bool(out["number_check"]),
         "tables": tables(out["result"], out["language"]), "figure": figure(out), "language": out["language"],
         "attempts": [{k: a[k] for k in ("code", "status", "error")} for a in out["attempts"]],
@@ -84,7 +85,10 @@ def turn(out: dict) -> dict:
 def profile(p: dict) -> dict:
     """The short profile: no cell values except the range of a column."""
     load = p["load"]
-    return {"rows": p["rows"], "duplicate_rows": p["duplicate_rows"], "notes": load["notes"],
+    return {"rows": p["rows"], "duplicate_rows": p["duplicate_rows"], "notes": load["notes"] + [
+                f"{m['column']}: {m['groups']} name{'s are' if m['groups'] > 1 else ' is'} typed in different ways "
+                "(upper/lower case or spaces). Answers combine them; your file is not changed."
+                for m in p.get("messy", {}).get("spellings", [])],
             "ambiguous_dates": load["ambiguous_dates"], "encoding": load["encoding"],
             "columns": [{k: c.get(k) for k in ("name", "type", "unique", "missing")} for c in p["columns"]],
             "examples": examples(p)}

@@ -30,6 +30,7 @@ If bubblewrap is missing, nothing runs.
 
 **Locks in code.** A prompt is advice; code is the lock:
 - **Numbers:** a number that is not in the result or the question is rejected, in all three languages.
+- **Messy names:** "Oakhaven" and "OAKHAVEN" are combined before the code runs, and a data note under the answer says so. Your file is never changed.
 - **Filters:** "only for the West region" keeps the year from the question before. If the model forgets it, code puts it back and says so.
 - **Trends:** "rose", "fell", "highest" and "lowest" are checked against the table. If they are wrong, code writes the sentence.
 - The filters and the code are shown under every answer.
@@ -57,14 +58,18 @@ Please read these numbers with care:
 - **The failed v2 single question** is a too strict reference answer. The score stays as measured.
 - One of the first held-out files comes from the same shop as the DEV data.
 
+**After v2.** The v2 run found two weak spots. Both are fixed now, and **the official scores stay 19/20 and 4/5**:
+- Different spellings of one name are now combined, with a note. The failed conversation now gives the right totals in all three turns. That is a check of the fix on a known question, not a new score.
+- "Filters used" missed some date ranges. It now names them, for example "January–March".
+
 Reports: [v2](docs/evals/phase6.md), [first held-out set](docs/evals/phase3.md), [follow-ups](docs/evals/phase4.md).
 
 ## Limitations
 
 - One file or sheet at a time; it can't join files.
 - The locks prove that a number was computed. They can't prove that the question was understood, so check the filters and the code.
-- Different spellings of the same name are not always added together, and repeated rows are counted unless you ask otherwise.
-- "Filters used" can be incomplete for date ranges. The Code tab always shows what really ran.
+- Only spellings that differ in upper/lower case or spaces are combined. Typing mistakes ("Oakhavn") are not. Exact copies of rows are counted unless you ask otherwise; a note says so.
+- "Filters used" is read from the code. For an unusual condition it can only say "see the code", and it may miss one. The Code tab always shows what really ran.
 - The profile, a few sample rows and small results are sent to Groq. Emails and phone numbers are hidden unless you ask for them. Don't upload data that must not leave your computer.
 - Built for one person on one computer. There is no login.
 - Linux only, because of bubblewrap. Files up to 50 MB; very large ones can hit the 10-second limit.

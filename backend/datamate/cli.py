@@ -63,6 +63,8 @@ def _show_answer(out: dict, show_code: bool, chart: str = "") -> None:
         print("\n" + _table(out["result"], language=out["language"]))
     if chart:
         print("\n" + chart)
+    for n in out["data_notes"]:
+        print(f"\ndata note: {n}")
     if show_code or out["outcome"] == "failed":
         for i, a in enumerate(out["attempts"], 1):
             print(f"\n--- try {i}: {a['status']} ({a['model']}{', cached' if a['cached'] else ''})")

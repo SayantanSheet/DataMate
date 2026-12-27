@@ -101,6 +101,9 @@ export function Answer({ turn, session, file, ref }: { turn: Turn; session: stri
                 </span>
               ))}
             </div>
+            {turn.data_notes.map((n) => (
+              <p key={n} lang={turn.language} className="break-words" data-testid="data-note"><span lang="en" className="font-medium text-ink">Data note:</span> {n}</p>
+            ))}
           </div>
         )}
         <Results turn={turn} session={session} file={file} />

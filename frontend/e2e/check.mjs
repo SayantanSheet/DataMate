@@ -244,6 +244,19 @@ try {
   }
   await until("start page", () => count("[data-testid=drop]"));
 
+  // --- messy data
+  const messy = path.join(tmp, "messy.csv");
+  writeFileSync(messy, "town,fee\nOakhaven,10\nOakhaven,20\nOAKHAVEN,30\nPellbrook,40\nPellbrook,5\n");
+  await p.pick(messy);
+  await until("messy profile", () => count("[data-testid=profile]"));
+  await answered(await ask("Fees per town?"));
+  check("a data note says that spellings were combined", /town has 2 spellings of "Oakhaven" \("OAKHAVEN"\); they were combined/.test(await last("data-note")), await last("data-note"));
+  check("the total has all spellings", (await last("answer")).includes("60"), await last("answer"));
+  await shot("16-data-note");
+  await js(`document.querySelector("[aria-label^='Delete chat']").click()`);
+  await click("[data-testid=history] button", "Delete");
+  await until("start page again", () => count("[data-testid=drop]"));
+
   // --- about
   await click("footer a", "How it works");
   await until("about page", async () => (await text("h1")).includes("Every number"));

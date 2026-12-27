@@ -80,6 +80,11 @@ FOLLOW_UP = """This question may continue the conversation above.
 - Add "full_question" to your JSON: the question written out so that it can be understood without the conversation, in the language of the question."""
 
 
+# Only for a file with these problems. A clean file gets exactly the same prompt as before.
+SPELLINGS = """- The columns under "spellings" have names that were typed in different ways (upper/lower case, spaces). They are combined before your code runs: use the spelling listed first and do not clean them yourself. Only if the question is about the spellings themselves, add "keep_spellings": true to your JSON: then the column stays as it is in the file."""
+COPIES = """- "copied_rows" is the number of rows that are exact copies of an earlier row. Count them like all other rows, and remove them (`df.drop_duplicates()`) only if the question asks to count each one once. A note under the answer tells the user."""
+
+
 def data_block(value: Any) -> str:
     """Data for a prompt. '<' is escaped, so a cell can't close the <data> tag."""
     text = json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
@@ -104,12 +109,30 @@ def _column_text(c: dict, extras: bool) -> dict:
 
 def profile_view(profile: dict) -> dict:
     """What the LLM sees of a file: schema, stats, distinct values of small columns, 3 rows."""
+    whole = {m["column"]: m["combined"] for m in profile.get("messy", {}).get("spellings", [])}
+    profile = {**profile, "columns": [c | whole.get(c["name"], {}) for c in profile["columns"]]}
     view = {"rows": profile["rows"], "columns": [_column_text(c, True) for c in profile["columns"]],
             "notes": profile["load"]["notes"], "sample_rows": profile["sample"]}
     if len(json.dumps(view, ensure_ascii=False)) > MAX_PROFILE_CHARS:   # very wide file
         view = {"rows": profile["rows"], "notes": profile["load"]["notes"][:10],
                 "columns": [_column_text(c, False) for c in profile["columns"][:150]]}
-    return view
+    return view | _messy_view(profile)
+
+
+def _messy_view(profile: dict) -> dict:
+    messy = profile.get("messy", {})
+    out = {}
+    if messy.get("spellings"):
+        out["spellings"] = {m["column"]: m["examples"][:5] for m in messy["spellings"]}
+    if messy.get("copies"):
+        out["copied_rows"] = messy["copies"]
+    return out
+
+
+def _messy_rules(profile: dict) -> str:
+    messy = profile.get("messy", {})
+    rules = [SPELLINGS] * bool(messy.get("spellings")) + [COPIES] * bool(messy.get("copies"))
+    return "Problems found in this file:\n" + "\n".join(rules) + "\n\n" if rules else ""
 
 
 def result_view(result: Any, question: str = "", column: str = "") -> Any:
@@ -146,7 +169,7 @@ def history_view(history: list[dict]) -> list[dict]:
 
 def code_messages(question: str, profile: dict, attempts: list[dict],
                   history: list[dict] | None = None) -> list[dict]:
-    user = f"Table profile:\n{data_block(profile_view(profile))}\n\n"
+    user = f"Table profile:\n{data_block(profile_view(profile))}\n\n{_messy_rules(profile)}"
     if history:
         user += (f"Conversation so far, oldest first:\n{data_block(history_view(history))}\n\n"
                  f"{FOLLOW_UP}\n\n")

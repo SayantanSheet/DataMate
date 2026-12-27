@@ -37,6 +37,7 @@ SCRIPT = [
     ("शहर", ["result = df.groupby('City', as_index=False)['Revenue (INR)'].sum()"],
      {"answer": "Kolkata में 485,335.52, Bengaluru में 469,764.06, Mumbai में 437,132.97, "
                 "Delhi में 365,010.44 और Jaipur में 168,748.82 revenue रहा।", "chart": {**CHART, "x": "City", "y": "Revenue (INR)"}}),
+    ("per town", ["result = df.groupby('town', as_index=False)['fee'].sum()"], {"answer": "Oakhaven has 60 and Pellbrook 45."}),
     ("html", ["result = df.groupby('Note', as_index=False)['Sales'].sum()"],
      {"answer": "<b>bold</b> <img src=x onerror=\"document.title='HACKED'\"> has 391,721.90; plain has the most.", "chart": {**CHART, "x": "Note"}}),
     ("retry", ["result = df['Nope'].sum()", "result = df['Sales'].sum()"], {"answer": "Total sales are 1,842,560.32."}),

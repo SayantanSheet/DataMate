@@ -24,7 +24,7 @@ const SCORES = [
   { score: "14/16", name: "Follow-up questions, before a fix", note: "The model twice forgot the year from the question before. Code now restores lost filters, which gives 16/16 on the same questions. That is not a fresh test." },
   { score: "17/18", name: "Held-out questions, run once", note: "Never used for tuning. The one failure was a sandbox bug. It is fixed, but the score stays as measured." },
   { score: "19/20", name: "Second held-out set, run once", note: "Single questions about messy, fictional data, asked to the final version. The one failure is a reference answer that was too strict. The score stays as measured." },
-  { score: "4/5", name: "Held-out conversations, run once", note: "Every turn must be right (12 of 15 were). In the failed one, different spellings of a town were not added together, so the total was too low." },
+  { score: "4/5", name: "Held-out conversations, run once", note: "Every turn must be right (12 of 15 were). In the failed one, different spellings of a town were not added together, so the total was too low. This is fixed now; the score stays as measured." },
 ];
 const STACK = [
   ["Agent", "Python, LangGraph, pandas"], ["Model", "gpt-oss-120b on Groq"], ["Sandbox", "Python AST check, bubblewrap, rlimits, cgroups"],
@@ -32,8 +32,8 @@ const STACK = [
 ];
 const LIMITS = [
   "It answers from one file or sheet at a time and can't join files.",
-  "The number check proves that a number was computed. It can't prove that the question was understood correctly, so the filters and the code are shown. The filter line can miss some date ranges; the code is always complete.",
-  "Different spellings of the same name are not always added together.",
+  "The number check proves that a number was computed. It can't prove that the question was understood correctly, so the filters and the code are shown. For an unusual condition the filter line points to the code, which is always complete.",
+  "Names that differ only in upper/lower case or spaces are combined, with a note. Typing mistakes are not. Repeated rows are counted unless you ask otherwise.",
   "Files near 50 MB can hit the 10-second limit. The page shows at most 200 rows of a result; the CSV has all of them, up to 20 MB.",
   "It is built for one person on one computer. There is no login.",
   "Column names, a few sample rows and small results are sent to Groq. The free plan has daily and per-minute limits.",
@@ -100,6 +100,7 @@ export default function About() {
           </dl>
           <div className="max-w-[70ch] space-y-3 text-soft">
             <p>These sets are small. For 19/20, the 95% interval runs from about 76% to 99%, and for 4/5 from 38% to 96%. One file of the first held-out set comes from the same shop as the development data.</p>
+            <p>After the second set, two things were fixed: different spellings of one name are now combined, and the filter line names date ranges it used to miss. The scores above are from before these fixes and stay as they are.</p>
             <p>The questions were drafted with the AI coding assistant that also helped to build DataMate, not by outside users.</p>
           </div>
         </Section>

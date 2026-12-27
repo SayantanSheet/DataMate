@@ -14,6 +14,7 @@ import pandas as pd
 SAMPLE_ROWS = 3
 MAX_CATEGORIES = 20
 MAX_CELL = 80
+MAX_GROUPS = 20
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE = re.compile(r"\+?[\d(][\d\s().-]{7,}\d")
 PHONE_PLUS = re.compile(r"\+\d[\d\s().-]{7,}\d")       # +91 98765 43210, also inside a sentence
@@ -69,15 +70,42 @@ def _column(name: str, s: pd.Series) -> dict[str, Any]:
     return out
 
 
+def _spellings(name: str, s: pd.Series) -> dict[str, Any] | None:
+    """Values of a text column that differ only in upper/lower case or spaces, or None.
+    agent/messy.py combines them in the same way before a program runs."""
+    counts = s.value_counts()
+    if not all(isinstance(v, str) for v in counts.index):
+        return None
+    names = counts.index.to_series()
+    key = names.str.split().str.join(" ").str.casefold()
+    groups = [list(g) for _, g in names.groupby(key, sort=False) if len(g) > 1]
+    # "aB3x" and "AB3X" may be two different codes
+    if not groups or any(re.search(r"\d", g[0]) and " " not in g[0].strip() for g in groups):
+        return None
+    main = names.groupby(key).first().str.split().str.join(" ")
+    whole = _column(name, s.str.split().str.join(" ").str.casefold().map(main))
+    return {"column": name, "groups": len(groups),
+            "examples": [[safe_cell(v, name) for v in [g[0].strip(), *g[1:]]][:10] for g in groups[:MAX_GROUPS]],
+            "combined": {k: whole[k] for k in ("unique", "values", "examples") if k in whole}}
+
+
+def _messy(df: pd.DataFrame, columns: list[dict]) -> dict[str, Any]:
+    """{"messy": ...}, or {} for a clean file, so that nothing changes for it."""
+    found = [m for c in columns if c["type"] == "text" and (m := _spellings(c["name"], df[c["name"]]))]
+    copies = int(df.duplicated().sum())
+    return {"messy": {"spellings": found, "copies": copies}} if found or copies else {}
+
+
 def profile(df: pd.DataFrame) -> dict[str, Any]:
     # a unique whole-number column is a row number: ignore it when looking for duplicates
     ids = [c for c in df if pd.api.types.is_integer_dtype(df[c]) and df[c].is_unique]
     rest = df.drop(columns=ids)
+    columns = [_column(c, df[c]) for c in df.columns]
     return {
         "rows": len(df),
-        "columns": [_column(c, df[c]) for c in df.columns],
+        "columns": columns,
         "duplicate_rows": int(rest.duplicated().sum()) if len(rest.columns) else 0,
         "row_number_columns": ids,
         "sample": [{c: safe_cell(v, c) for c, v in row.items()}
                    for row in df.head(SAMPLE_ROWS).to_dict("records")],
-    }
+    } | _messy(df, columns)

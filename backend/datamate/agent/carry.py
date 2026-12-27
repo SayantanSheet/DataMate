@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from .filters import Filter, Reading, read
+from .dates import date_limits
+from .filters import CALCULATED, Filter, Reading, _calendar_list, read
 from .labels import asked_count, mentioned
 from .wording import (
     combines,
@@ -49,14 +50,21 @@ def _with_mentions(r: Reading, question: str, profile: dict) -> Reading:
                                     f"df[{name!r}].isin({hit!r})", True, frozenset(hit)))
     if dates and not any(f.column in dates and f.part in ("year", "date") for f in r.filters):
         if hit := r.years() & years_in(question):
-            extra.append(Filter(dates[0], "year", frozenset(hit),
-                                f"df[{dates[0]!r}].dt.year.isin({sorted(map(int, hit))})", True, frozenset(hit)))
-    return replace(r, filters=[*r.filters, *extra])
+            if len(hit) > 1:                # "from 2014 to 2017": the code lists the years in between too
+                hit = {y for y in r.years() if min(hit) <= y <= max(hit)}
+            extra.append(_calendar_list(dates[0], "year", sorted(map(int, hit)),
+                                        f"df[{dates[0]!r}].dt.year.isin({sorted(map(int, hit))})"))
+    # "west" in the code is shown as the file spells it
+    spelled = {c["name"]: {v.casefold(): v for v in reversed(list(c.get("values", {})))} for c in profile["columns"]
+               if c["type"] == "text"}
+    own = [replace(f, values_shown=frozenset(spelled[f.column].get(v.casefold(), v) for v in f.values_shown))
+           if f.column in spelled else f for f in r.filters]
+    return replace(r, filters=[*own, *extra])
 
 
 def filters_of(code: str, question: str, profile: dict) -> list[Filter]:
     types = {c["name"]: c["type"] for c in profile["columns"]}
-    return _with_mentions(read(code, types), question, profile).filters
+    return _with_mentions(read(code, types, date_limits(profile)), question, profile).filters
 
 
 def _is_applied(f: Filter, new: Reading, is_date: bool, values: list[str]) -> bool:
@@ -78,8 +86,10 @@ def carry(code: str, question: str, full_question: str, profile: dict, previous:
     """`previous`: the last answered turn, {question, full_question, code, top}."""
     types = {c["name"]: c["type"] for c in profile["columns"]}
     values = {c["name"]: list(c.get("values", {})) for c in profile["columns"]}
-    old = _with_mentions(read(previous["code"], types), previous["full_question"], profile)
-    new = _with_mentions(read(code, types), full_question, profile)
+    old = _with_mentions(read(previous["code"], types, date_limits(profile)), previous["full_question"], profile)
+    new = _with_mentions(read(code, types, date_limits(profile)), full_question, profile)
+    # "the best region" is worked out again by each program: there is no value to keep
+    old = replace(old, filters=[f for f in old.filters if f.text != CALCULATED])
     out = Carry(code, filters=new.filters)
     own_top = asked_count(question)
     out.top = own_top if own_top > 1 else 0
@@ -122,7 +132,8 @@ def carry(code: str, question: str, full_question: str, profile: dict, previous:
         out.problems += _top(out, question, old, new, previous)
     if out.restored:
         out.code = restore(code, out.restored)
-        out.filters = [*out.restored, *new.filters]
+        # without the limits: "the latest date" of the rows that are left is not known here
+        out.filters = [*out.restored, *_with_mentions(read(code, types), full_question, profile).filters]
     return out
 
 

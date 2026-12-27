@@ -26,6 +26,7 @@ export type Turn = {
   understood: string;
   filters: string[];
   carried: string[];
+  data_notes: string[];
   outcome: string;
   answer: string;
   replaced: boolean;

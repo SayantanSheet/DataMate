@@ -40,5 +40,11 @@ All 31 passed answers were read. Numbers that the grader does not compare (V09, 
 - **Not independent.** The questions were drafted with the AI coding assistant that also helped to build DataMate. The conversations were written on the same day as the filter fix.
 - One run, one model. The model is not fully deterministic.
 
-## Not fixed
-Different spellings of the same name, and the "Filters used" line for date ranges. A fix would need new questions to measure it.
+## After v2 (not part of the score)
+The official result above stays **19/20 and 4/5**. Two things were fixed later:
+- **Spellings.** The profile finds names that differ only by case or spaces. Code combines them on the copy in the sandbox, and a note under the answer says so. Exact copies of rows are still counted, now with a note.
+- **"Filters used".** Date ranges are read from more kinds of code, also when rows are only counted (W04).
+
+W03 was asked once more after the fix, with 6 Groq requests: Oakhaven with 23,344.69, 11,615.74 and 23,917.33. All three turns are right (repeated rows counted). This shows that the fix works on a known question. It says nothing about new ones; that would need a new question set.
+
+DEV after the fix: 56/56 with 0 new requests, because files without these problems get exactly the same prompts: [after-v2-dev.md](after-v2-dev.md).
