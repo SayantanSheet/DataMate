@@ -155,4 +155,4 @@ Approved on 2026-12-23, with the owner's notes included below. Phases stop for r
 - **Plan A, preferred:** run the real sandbox tests in CI. Install bubblewrap with apt, then allow it on the throwaway runner with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. This lowers a protection, so it is only for CI, never for a user's machine. `python -m datamate doctor` runs next and must succeed.
 - **Plan B, if A stops working:** skip only the tests that start bubblewrap, with the reason shown in the test summary. AST, loader, agent and number-check tests still run. A skip must be requested with an explicit setting; by default a missing sandbox is a failure, so tests can't disappear unnoticed.
 - The two cgroup tests may be skipped on runners without a systemd user session. The rlimit memory test still runs there.
-- Not tested on GitHub yet.
+- Plan A works on GitHub: `doctor` succeeds, and the sandbox tests run for real, including the cgroup tests.
