@@ -96,3 +96,12 @@ def test_helpers():
     assert parse_duration("7") == 7 and parse_duration(None) is None
     assert extract_json('<think>x</think>```json\n{"code": "a\nb"}\n```') == {"code": "a\nb"}
     assert redact("x mongodb+srv://u:p@h/db y") == "x mongodb://*** y"
+
+
+def test_cached_replies_know_their_file():
+    llm, _, _ = make({"m1": [reply(), reply()]})
+    llm.file = "digest"
+    llm.ask([{"role": "user", "content": "x"}])
+    assert set(llm.store.cache_files.values()) == {"digest"}
+    llm.store.cache_delete_file("digest")
+    assert llm.store.cache == {}

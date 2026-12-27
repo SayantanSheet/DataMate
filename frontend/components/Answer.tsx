@@ -2,7 +2,8 @@
 
 import { ChartColumn, CircleHelp, Code2, Table2 } from "lucide-react";
 import { type KeyboardEvent, type Ref, useId, useState } from "react";
-import { answerParts } from "@/lib/answer";
+import { answerParts, plainSpaces } from "@/lib/answer";
+import { fullCsv } from "@/lib/api";
 import { plural } from "@/lib/format";
 import type { Turn } from "@/lib/types";
 import { Chart } from "./Chart";
@@ -26,7 +27,7 @@ export function Question({ text }: { text: string }) {
   );
 }
 
-function Results({ turn, file }: { turn: Turn; file: string }) {
+function Results({ turn, session, file }: { turn: Turn; session: string; file: string }) {
   const id = useId();
   const tabs: Tab[] = [];
   if (turn.tables.length) tabs.push("Table");
@@ -58,7 +59,7 @@ function Results({ turn, file }: { turn: Turn; file: string }) {
         })}
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${open}`} className="space-y-4">
-        {open === "Table" && turn.tables.map((t, i) => <ResultTable key={i} table={t} name={`${name}${i ? `-${i + 1}` : ""}.csv`} />)}
+        {open === "Table" && turn.tables.map((t, i) => <ResultTable key={i} table={t} name={`${name}${i ? `-${i + 1}` : ""}.csv`} full={() => fullCsv(session, turn.id, i)} />)}
         {open === "Chart" && turn.figure && <Chart figure={turn.figure} />}
         {open === "Code" && <Code attempts={turn.attempts} />}
       </div>
@@ -67,10 +68,11 @@ function Results({ turn, file }: { turn: Turn; file: string }) {
 }
 
 /** Everything from the model or the file is a React text node here, never HTML. */
-export function Answer({ turn, file, ref }: { turn: Turn; file: string; ref?: Ref<HTMLElement> }) {
+export function Answer({ turn, session, file, ref }: { turn: Turn; session: string; file: string; ref?: Ref<HTMLElement> }) {
   const same = turn.understood.trim() === turn.question.trim();
   const answered = turn.outcome === "answered";
-  const parts = answerParts(turn.answer, answered ? turn.tables : [], turn.question);
+  const allCached = turn.cached > 0 && turn.calls === 0;
+  const parts = answerParts(plainSpaces(turn.answer), answered ? turn.tables : [], turn.question);
   return (
     <article ref={ref} className="scroll-mt-4 space-y-4" data-testid="turn">
       <Question text={turn.question} />
@@ -101,12 +103,12 @@ export function Answer({ turn, file, ref }: { turn: Turn; file: string; ref?: Re
             </div>
           </div>
         )}
-        <Results turn={turn} file={file} />
+        <Results turn={turn} session={session} file={file} />
         <p className="border-t border-line pt-3 text-[0.8125rem] text-soft tabular-nums" data-testid="usage">
           {turn.attempts.length > 0 && `${plural(turn.attempts.length, "try", "tries")} · `}
-          {plural(turn.tokens, "token")} · {turn.seconds.toFixed(1)} s
+          {allCached ? "answered from cache" : plural(turn.tokens, "token")} · {turn.seconds.toFixed(1)} s
           {turn.models.length > 0 && ` · ${turn.models.join(", ")}`}
-          {turn.cached > 0 && ` · ${turn.cached} of ${plural(turn.cached + turn.calls, "reply", "replies")} from the cache`}
+          {turn.cached > 0 && !allCached && ` · ${turn.cached} of ${plural(turn.cached + turn.calls, "reply", "replies")} from the cache`}
         </p>
       </div>
     </article>

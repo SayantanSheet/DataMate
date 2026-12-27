@@ -111,6 +111,7 @@ class LLM:
         self.use_cache, self.max_wait, self.max_tries = use_cache, max_wait, max_tries
         self.sleep, self.clock = sleep, clock
         self.meter = TokenMeter()
+        self.file = ""       # hash of the file the questions are about; cached replies carry it
         self._tokens: dict[str, tuple[int, float]] = {}   # model -> (left, resets at)
         self._blocked_until: dict[str, float] = {}        # model -> daily limit resets at
 
@@ -145,7 +146,7 @@ class LLM:
                 errors.append(e)
                 continue
             if self.use_cache:
-                self.store.cache_set(key(model), data)
+                self.store.cache_set(key(model), data, self.file)
             return data, model, False
         if errors and all(isinstance(e, RateLimitError) for e in errors):
             waits = [self._blocked_until[m] - self.clock() for m in self.models if m in self._blocked_until]

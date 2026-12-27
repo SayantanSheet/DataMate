@@ -21,16 +21,16 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from pymongo.errors import PyMongoError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from ..agent import Agent
-from ..agent.graph import profile_key
+from ..agent.graph import file_digest, profile_key
 from ..config import ROOT
 from ..llm import AuthError, LLMError, RateLimitError
-from ..sandbox import SandboxUnavailable, list_sheets
+from ..sandbox import SandboxUnavailable, export_csv, list_sheets
 from . import view
 from .files import MAX_UPLOAD, UploadError, display_name, save_upload, stored_path
 
@@ -76,7 +76,7 @@ class Chats:
 
     def __init__(self, agent: Agent, uploads: Path) -> None:
         self.agent, self.store, self.uploads = agent, agent.store, uploads
-        self.lock = threading.Lock()
+        self.lock, self.exporting = threading.Lock(), threading.Lock()
         self.running: dict | None = None               # {"session", "question"}
         self.emit: Callable[[dict], None] | None = None
         self._announce_waits()
@@ -190,15 +190,43 @@ class Chats:
         return self.save(self.new_topic(s, topic))
 
     def delete(self, s: dict) -> None:
-        """Everything of a chat: memory threads, cached profile, file, questions, then the chat itself."""
+        """Everything of a chat: memory threads, cached profile and replies, file, questions, then the chat itself."""
         for thread in self.threads(s):
             self.agent.checkpointer.delete_thread(f"chat-{thread}")
         path = stored_path(self.uploads, s["file"]["stored"])
         if path.is_file():
             for topic in s["topics"]:
                 self.store.cache_delete(profile_key(path, self.options(topic)))
+            if not self._shared(s, path):
+                self.store.cache_delete_file(file_digest(path))
             path.unlink()
         self.store.delete_session(s["_id"], self.threads(s))
+
+    def _shared(self, s: dict, path: Path) -> bool:
+        """Does another chat have the same file? Then its cached replies stay until that one is deleted."""
+        digest, size = file_digest(path), path.stat().st_size
+        others = [stored_path(self.uploads, o["file"]["stored"]) for o in self.store.list_sessions() if o["_id"] != s["_id"]]
+        return any(o.is_file() and o.stat().st_size == size and file_digest(o) == digest for o in others)
+
+    def full_csv(self, s: dict, qid: str, at: int) -> bytes:
+        """A whole result table. The program that gave the answer runs once more in the sandbox and writes
+        CSV; nothing is stored and nothing goes to the model."""
+        q = next((q for q in self.asked(s) if q["_id"] == qid), None)
+        found = view.tables(q["result"], q["language"]) if q else []
+        ran = [a["code"] for a in q["attempts"] if a["status"] == "ok"] if q else []
+        if not ran or not 0 <= at < len(found):
+            raise HTTPException(404, "This table does not exist any more.")
+        topic = s["topics"][view.topic_of(q)]
+        with self.exporting:
+            res = export_csv(self.path(s), ran[-1], found[at]["path"], load_options=self.options(topic))
+        if res.ok:
+            return res.result
+        log.warning("csv: %s %s", res.status, res.error)
+        if res.status == "output_limit":
+            raise HTTPException(413, "The full table is larger than 20 MB, so it can't be downloaded. "
+                                     "Ask for fewer columns or add a filter.")
+        raise HTTPException(422, "The full table could not be made: it "
+                            + {"timeout": "took too long.", "memory": "needs too much memory."}.get(res.status, "failed."))
 
     # -- views
 
@@ -361,6 +389,12 @@ def create_app(open_agent: Callable[[], Agent], uploads: Path = UPLOADS, origins
     @app.post("/api/sessions/{sid}/topic")
     def topic(sid: str, chats: Use) -> dict:
         return chats.full(chats.save(chats.new_topic(chats.get(sid, change=True))))
+
+    @app.get("/api/sessions/{sid}/questions/{qid}/csv")
+    def full_csv(sid: str, qid: str, chats: Use, table: int = 0) -> Response:
+        return Response(chats.full_csv(chats.get(sid), qid, table), media_type="text/csv; charset=utf-8",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                                 "Content-Disposition": 'attachment; filename="result.csv"'})
 
     @app.post("/api/sessions/{sid}/ask")
     def ask(sid: str, body: Question, chats: Use) -> StreamingResponse:

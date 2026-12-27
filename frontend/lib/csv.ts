@@ -18,8 +18,10 @@ export function toCsv(columns: string[], rows: Cell[][]): string {
   return "\ufeff" + [line(columns), ...rows.map(line)].join("\r\n") + "\r\n";
 }
 
-export function downloadCsv(name: string, columns: string[], rows: Cell[][]): void {
-  const url = URL.createObjectURL(new Blob([toCsv(columns, rows)], { type: "text/csv;charset=utf-8" }));
+export const csvBlob = (columns: string[], rows: Cell[][]) => new Blob([toCsv(columns, rows)], { type: "text/csv;charset=utf-8" });
+
+export function saveFile(name: string, content: Blob): void {
+  const url = URL.createObjectURL(content);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

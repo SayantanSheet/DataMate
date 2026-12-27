@@ -2,12 +2,13 @@
 
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from datamate.sandbox.executor import (WORK_DIR, Limits, _run_sandboxed, cgroup_available,
-                                       run_code)
+from datamate.sandbox.executor import (EXPORT, WORK_DIR, Limits, _run_sandboxed, cgroup_available,
+                                       export_csv, run_code)
 
 BOMB = "x = []\nwhile True:\n    x.append(np.ones(5_000_000))"
 needs_cgroup = pytest.mark.skipif(not cgroup_available(), reason="no user cgroup on this machine")
@@ -184,3 +185,47 @@ def test_result_shapes(csv_file):
     assert res.result["none"] is None
     assert res.result["by"]["columns"] == ["Region", "Sales"]
     assert res.result["by"]["rows"] == [["East", 20.0], ["West", 40.5]]
+
+
+# --- the full table for a download -----------------------------------------------------------------
+
+def big_file(folder, rows=9994):
+    f = folder / "big.csv"
+    f.write_text("Name,Value\n" + "".join(f"n{i},{i}.5\n" for i in range(rows)))
+    return f
+
+
+def test_the_whole_table_as_csv(tmp_path):
+    f = big_file(tmp_path)
+    assert len(run_code(f, "result = df").result["rows"]) == 200
+    res = export_csv(f, "result = df", [])
+    lines = res.result.decode("utf-8-sig").split("\r\n")
+    assert res.ok and len(lines) == 9994 + 2 and lines[0] == "Name,Value" and lines[-2] == "n9993,9993.5"
+    nested = export_csv(f, "result = {'a': 1, 'b': {'c': df.head(300)}}", ["b", "c"])
+    assert nested.result.count(b"\r\n") == 301
+
+
+def test_no_cell_of_a_download_is_a_formula(tmp_path):
+    f = tmp_path / "f.csv"
+    f.write_text("=Name,Value\n=1+1,-5\n+a,1\n-b,2\n@c,3\nd,4\n")
+    code = "result = df.assign(kind=df['=Name'].astype('category'))"
+    rows = export_csv(f, code, []).result.decode("utf-8-sig").split("\r\n")
+    assert rows[:6] == ["'=Name,Value,kind", "'=1+1,-5,'=1+1", "'+a,1,'+a", "'-b,2,'-b", "'@c,3,'@c", "d,4,d"]
+
+
+def test_a_download_has_its_own_size_limit_and_all_layers(tmp_path):
+    f = big_file(tmp_path)
+    assert EXPORT.output_bytes == 20 * 1024 * 1024
+    small = replace(EXPORT, output_bytes=50_000)
+    assert export_csv(f, "result = df", [], limits=small).status == "output_limit"
+    assert export_csv(f, "import os\nresult = df", []).status == "blocked"
+    assert export_csv(f, "while True: pass", [], limits=replace(EXPORT, wall_s=2)).status == "timeout"
+    assert export_csv(f, "result = 5", []).status == "error" and not export_csv(f, "result = df", ["x"]).ok
+
+
+def test_half_a_download_is_an_error(tmp_path):
+    f = big_file(tmp_path)
+    code = ("class Bad:\n    def __str__(self):\n        raise ValueError('x')\n"
+            "result = pd.DataFrame({'a': [1] * 5000 + [Bad()]})")
+    res = _run_sandboxed(f, code=code, limits=EXPORT, guard=False, csv_path=[])
+    assert res.status == "crashed" and res.result is None

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { globSync, readFileSync } from "node:fs";
-import { answerParts } from "./answer.ts";
+import { answerParts, plainSpaces } from "./answer.ts";
 import { toCsv } from "./csv.ts";
 import { dress, LOOK, SERIES, SERIES_DARK } from "./figure.ts";
 import { when } from "./format.ts";
@@ -126,4 +126,22 @@ test("no part of the page builds HTML from text", () => {
   const files = globSync("{app,components,lib}/**/*.{ts,tsx}", { cwd: root }).filter((f) => !f.endsWith(".test.ts"));
   assert.ok(files.length > 15);
   for (const f of files) assert.doesNotMatch(readFileSync(root + f, "utf8"), /dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML/, f);
+});
+
+test("thin spaces around numbers become visible", () => {
+  assert.equal(plainSpaces("from\u202f78,193.55\u202fINR in\u2009May"), "from\u00a078,193.55\u00a0INR in\u00a0May");
+});
+
+test("Indian digit groups are marked as one number", () => {
+  assert.deepEqual(of("key", "कुल 4,69,764.06 (4.70 लाख) रही।", table([469764.0612]), ""), ["4,69,764.06 (4.70 लाख)"]);
+});
+
+test("on a phone, bar labels have room", () => {
+  const figure = (n: number) => ({ data: [{ type: "bar", orientation: "v", y: Array(n).fill(4.7), text: Array(n).fill("4.70 लाख"), marker: {} }],
+    layout: { xaxis: {}, yaxis: { tickvals: [0, 4, 5], ticktext: ["0", "4 लाख", "5 लाख"] } } });
+  const five = dress(figure(5), false, true) as ReturnType<typeof figure>;
+  assert.deepEqual(five.layout.yaxis.ticktext, ["0", "4 लाख", ""]);
+  assert.equal(five.data[0].text.length, 5);
+  assert.equal(dress(figure(6), false, true).data[0]["text" as never], null);
+  assert.deepEqual((dress(figure(6), false) as ReturnType<typeof figure>).layout.yaxis.ticktext, ["0", "4 लाख", "5 लाख"]);
 });

@@ -17,6 +17,18 @@ export function chartHeight(figure: Figure): number {
   return (figure.data as Bag[]).some((t) => t.orientation === "h") ? height : Math.min(height, 380);
 }
 
+/** Upright bars on a phone: the top axis label would touch the label of the first bar, and more than
+ *  five bar labels would touch each other. The Table tab has every value. */
+function spaceOut(data: Bag[], layout: Bag): void {
+  const bars = data.filter((t) => t.type === "bar" && t.orientation !== "h");
+  const axis = layout.yaxis as Bag | undefined;
+  if (!bars.length || !axis) return;
+  const top = Math.max(...bars.flatMap((t) => (t.y as (number | null)[]).map((v) => v ?? 0)));
+  if (Array.isArray(axis.tickvals) && Array.isArray(axis.ticktext))
+    axis.ticktext = axis.ticktext.map((label, i) => (Number((axis.tickvals as number[])[i]) > top ? "" : label));
+  if (bars.some((t) => (t.y as unknown[]).length > 5)) for (const t of bars) t.text = null;
+}
+
 /** The same figure in the colours and font of the page. Values, labels and order are not touched. */
 export function dress(figure: Figure, dark: boolean, narrow = false): Figure {
   const { data, layout } = structuredClone(figure) as { data: Bag[]; layout: Bag };
@@ -43,6 +55,7 @@ export function dress(figure: Figure, dark: boolean, narrow = false): Figure {
     axis.zerolinecolor = look.soft;
     axis.tickfont = narrow ? { color: look.soft, size: 11 } : { color: look.soft };
   }
+  if (narrow) spaceOut(data, layout);
   return {
     data,
     layout: {

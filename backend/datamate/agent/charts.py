@@ -60,6 +60,12 @@ def _ordered(values: list[Any]) -> bool:
                                  isinstance(v, str) and _DATE.fullmatch(v)) for v in values)
 
 
+def _in_time(names: list[Any]) -> bool:
+    """Names that keep their order in a bar chart: dates, periods, numbers, "First half 2016", "18-25"."""
+    steps = r"\b(19|20)\d\d\b|\b(half|quarter|week|month)\b|^\W*\d+\s*(?:[-–+]|to\b|$)"        # also "18-25", "65+"
+    return _ordered(names) or all(re.search(steps, str(n), re.I) for n in names)
+
+
 def check_chart(proposal: Any, result: Any) -> tuple[dict | None, str]:
     """A clean {type, x, y, color} if the proposal fits the result, else (None, why)."""
     if not isinstance(proposal, dict):
@@ -189,6 +195,12 @@ def build_figure(spec: dict, result: Any, title: str = "", language: str = "en")
     data = []
     if kind == "bar":
         places = list(dict.fromkeys(map(str, xs)))
+        if not _in_time(xs):                      # categories: largest first
+            total = {p: sum(b for a, b in zip(xs, ys, strict=True) if str(a) == p and b is not None) for p in places}
+            places.sort(key=lambda p: -total[p])
+        low, high = min([*numbers, 0]), max([*numbers, 0])
+        if room := 0.12 * (high - low):           # for the labels at the end of the bars
+            value_axis["range"] = [low - room * (low < 0), high + room * (high > 0)]
         labels = [_text(p) for p in places]
         flat = len(places) > 8 or max(map(len, labels)) > 14      # long names: horizontal bars
         slot = 46 * max(1, len(names) * 0.6) if flat else 780 / len(places)

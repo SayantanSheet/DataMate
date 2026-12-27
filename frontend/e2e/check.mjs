@@ -63,7 +63,36 @@ try {
   await click("[data-testid=examples] button", "month by month");
   await p.answered(0);
   await p.bars();
+  check("the dips come from the table, May too", (await last("answer")).includes("It fell in February, May, June, August and November"), await last("answer"));
   await shot("3-line");
+  await answered(await ask("Revenue by city"));
+  const ticks = () => js(`return [...[...document.querySelectorAll("[data-testid=chart]")].at(-1).querySelectorAll(".xtick text")].map((e) => e.textContent)`);
+  await shot("3-city");
+  await until("the city chart", async () => (await ticks()).includes("Delhi"));
+  const order = await ticks();
+  check("bars of categories are sorted by value", order.join() === "Bengaluru,Kolkata,Mumbai,Delhi,Jaipur", order);
+  await click("header button", "New topic");
+  await answered(await ask("List every order once more"));
+  const all = [...await js(`return [...document.querySelectorAll("[data-testid=card]")].at(-1).innerText.split("\\n")`)].join(" ");
+  check("a cut table says so", all.includes("Showing 200 of 4,000 rows"), all.slice(-300));
+  check("answers from the cache show no tokens", (await last("usage")).includes("answered from cache") && !(await last("usage")).includes("token"), await last("usage"));
+  await js(`window.csv = null; window.make = URL.createObjectURL; URL.createObjectURL = (b) => { window.csv = b; return window.make(b); }; window.click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = () => {}`);
+  await js(`[...document.querySelectorAll("[data-testid=card]")].at(-1).querySelector("figure button").click()`);
+  await until("the full CSV", () => js("return Boolean(window.csv)"));
+  const lines = await js(`URL.createObjectURL = window.make; HTMLAnchorElement.prototype.click = window.click; return window.csv.text().then((t) => t.trimEnd().split("\\r\\n").length)`);
+  check("the CSV has all 4,000 rows", lines === 4001, lines);
+
+  const free = () => js(`const el = [...document.querySelectorAll("[data-testid=chart]")].at(-1); if (!el) return null;
+    const box = (s) => [...el.querySelectorAll(s)].map((e) => e.getBoundingClientRect());
+    return box(".ytick text").every((a) => box(".bartext, .barlayer text").every((b) => a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom))
+      && box(".bartext").every((a, i, all) => all.every((b, j) => i === j || a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top))`);
+  await p.size(390, 844, true);
+  await answered(await ask("हर शहर में कितना revenue रहा?"));
+  await until("the Hindi city chart", async () => (await js(`return [...document.querySelectorAll("[data-testid=chart]")].at(-1)?.innerHTML ?? ""`)).includes("4.70 लाख"));
+  await shot("3-phone-hindi");
+  check("Indian digit groups", (await last("answer")).includes("4,69,764.06 (4.70 लाख)"), await last("answer"));
+  check("bar labels don't cover the axis or each other on a phone", await free());
+  await p.size(1280, 900);
 
   // --- own file
   await p.pick(csv);
@@ -85,7 +114,7 @@ try {
   check("live progress", seen.has("Writing code") && seen.has("Answer"), [...seen]);
   check("elapsed time, and no typing while working", blocked);
   check("Hindi answer", (await last("answer")).includes("बिक्री"));
-  check("the key number is highlighted", (await last("key")) === "1,117,102.50 (11.17 लाख)", await last("key"));
+  check("the key number is highlighted", (await last("key")) === "11,17,102.50 (11.17 लाख)", await last("key"));
   await p.bars();
   const drawn = await js(`return document.querySelector("[data-testid=chart]").textContent`);
   check("the chart uses lakh and not k", drawn.includes("लाख") && !/\d k|\dk/.test(drawn), drawn);
@@ -188,11 +217,11 @@ try {
   const narrow = () => js("return document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= innerWidth");
   check("no sideways scrolling on a phone", await narrow());
   check("New topic has its name on a phone too", (await js(`return [...document.querySelectorAll("header button")].some((b) => b.innerText.includes("New topic") && b.checkVisibility())`)));
-  const boxes = await js(`const el = [...document.querySelectorAll("[data-testid=chart]")].at(-1); if (!el) return null;
-    const box = (s) => [...el.querySelectorAll(s)].map((e) => e.getBoundingClientRect());
-    return box(".ytick text").every((a) => box(".bartext, .barlayer text").every((b) => a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom))`);
+  const boxes = await free();
   check("chart labels don't cover the axis on a phone", boxes === true, String(boxes));
   await shot("12-phone");
+  const phone = await js(`const el = [...document.querySelectorAll("[data-testid=chart]")].at(-1).getBoundingClientRect(); return el.height`);
+  check("the chart fits on a phone", phone > 0 && phone <= 844, phone);
   await click("header button", "Open the chat list");
   check("the chat list opens as a drawer", (await count("dialog [data-testid=chat]")) === 2);
   await shot("13-phone-list");

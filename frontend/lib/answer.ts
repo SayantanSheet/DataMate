@@ -5,6 +5,10 @@ const NUMBER = /[-−]?[\d०-९০-৯](?:[\d०-९০-৯,]*[\d०-९০-�
 const ascii = (text: string) =>
   text.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966)).replace(/[০-৯]/g, (d) => String(d.charCodeAt(0) - 0x9e6));
 
+/** Models write thin no-break spaces around numbers ("78,193.55\u202fINR"). They are almost invisible
+ *  next to bold text, so they become ordinary no-break spaces. */
+export const plainSpaces = (text: string) => text.replace(/[\u2000-\u200a\u202f\u205f]/g, "\u00a0");
+
 export type Part = { kind: "text" | "key" | "value"; text: string };
 
 /** Splits an answer into text and the numbers that are values of the result.

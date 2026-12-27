@@ -5,6 +5,7 @@ prints is treated as untrusted by the parent.
 """
 
 import json
+import os
 import resource
 import sys
 
@@ -26,6 +27,30 @@ def set_limits(limits: dict) -> None:
         resource.setrlimit(resource.RLIMIT_AS, (limits["memory_mb"] * mb,) * 2)
 
 
+def as_frame(value):
+    """A table-like value as a DataFrame with its index as columns, or None."""
+    import pandas as pd
+
+    if isinstance(value, pd.Series):
+        value = value.to_frame(value.name if value.name is not None else "value")
+        return value if isinstance(value.index, pd.RangeIndex) else _reset(value)
+    if isinstance(value, pd.DataFrame):
+        if not isinstance(value.index, pd.RangeIndex) and (
+                value.index.nlevels > 1 or value.index.name is not None
+                or not pd.api.types.is_integer_dtype(value.index)):
+            value = _reset(value)
+        return value
+    if hasattr(value, "tolist") and getattr(value, "ndim", 0) == 1:
+        value = value.tolist()
+    if isinstance(value, (list, tuple, set, frozenset)) and len(value) > MAX_ROWS:
+        return pd.DataFrame({"value": list(value)})            # a long list, so that its length is known
+    return None
+
+
+def column_names(frame) -> list[str]:
+    return [" / ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in frame.columns]
+
+
 def to_json(value, depth: int = 0):
     """`result` as plain JSON. Unknown objects become short text, never pickles."""
     import datetime
@@ -33,18 +58,11 @@ def to_json(value, depth: int = 0):
     import numpy as np
     import pandas as pd
 
-    if isinstance(value, pd.Series):
-        value = value.to_frame(value.name if value.name is not None else "value")
-        if not isinstance(value.index, pd.RangeIndex):
-            value = _reset(value)
-        return to_json(value, depth)
-    if isinstance(value, pd.DataFrame):
-        if not isinstance(value.index, pd.RangeIndex) and (
-                value.index.nlevels > 1 or value.index.name is not None
-                or not pd.api.types.is_integer_dtype(value.index)):
-            value = _reset(value)
+    frame = as_frame(value) if depth < 4 else None
+    if frame is not None:
+        value = frame
         head = value.head(MAX_ROWS)
-        cols = [" / ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in head.columns]
+        cols = column_names(head)
         return {"type": "table", "columns": cols, "total_rows": len(value),
                 "rows": [[to_json(v, depth + 1) for v in row]
                          for row in head.itertuples(index=False, name=None)]}
@@ -68,6 +86,32 @@ def to_json(value, depth: int = 0):
     if isinstance(value, (list, tuple, set, frozenset)) and depth < 4:
         return [to_json(v, depth + 1) for v in list(value)[:MAX_ROWS]]
     return str(value)[:MAX_TEXT]
+
+
+def safe_text(value):
+    """A cell that a spreadsheet would run as a formula gets an apostrophe. Numbers are left alone."""
+    return f"'{value}" if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
+
+def write_csv(value, path: list, out) -> dict:
+    """The whole table at `path` inside the result, as CSV on `out`, after one line of JSON."""
+    for name in path:
+        value = next((v for k, v in value.items() if str(k)[:MAX_TEXT] == name), None) \
+            if isinstance(value, dict) else None
+    frame = as_frame(value)
+    if frame is None:
+        return {"status": "error", "error": "there is no table to download"}
+    frame = frame.set_axis([safe_text(c) for c in column_names(frame)], axis=1)
+    out.write(json.dumps({"status": "ok", "result": {"rows": len(frame)}}).encode() + b"\n\xef\xbb\xbf")
+    try:
+        for start in range(0, max(1, len(frame)), 5000):       # the parent stops reading at its limit
+            part = frame.iloc[start:start + 5000]
+            part = part.apply(lambda c: c.map(safe_text) if c.dtype == object or str(c.dtype) in ("category", "string") else c)
+            out.write(part.to_csv(index=False, header=start == 0, lineterminator="\r\n").encode("utf-8", "replace"))
+        out.flush()
+    except BaseException:
+        os._exit(3)               # half a table must never look like a whole one
+    return {}
 
 
 def _reset(frame):
@@ -113,7 +157,7 @@ def user_globals(df, guard: bool) -> dict:
     return env
 
 
-def run_user_code(code: str, df, guard: bool) -> dict:
+def run_user_code(code: str, df, guard: bool, csv_path: list | None = None) -> dict:
     printed, real_stdout = Printed(), sys.stdout
     env = user_globals(df.copy(), guard)
     sys.stdout = printed
@@ -122,6 +166,8 @@ def run_user_code(code: str, df, guard: bool) -> dict:
         if "result" not in env:
             return {"status": "error", "error": "the code did not set a variable called `result`",
                     "printed": printed.text}
+        if csv_path is not None:
+            return write_csv(env["result"], csv_path, real_stdout.buffer)
         return {"status": "ok", "result": to_json(env["result"]), "printed": printed.text}
     except MemoryError:
         env.clear()
@@ -165,9 +211,12 @@ def main() -> None:
                 from datamate.data.profiler import profile
                 out = {"status": "ok", "result": profile(df) | {"load": info.to_dict()}}
             else:
-                out = run_user_code(req["code"], df, req["guard"])
+                out = run_user_code(req["code"], df, req["guard"], req.get("csv_path"))
     except MemoryError:
         out = {"status": "memory", "error": "loading the file used too much memory"}
+    if not out:                    # the CSV is written
+        sys.stdout.flush()
+        return
     sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False, allow_nan=False).encode("utf-8", "replace"))
     sys.stdout.flush()
 

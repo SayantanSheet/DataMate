@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from ..agent.charts import build_figure
@@ -15,32 +16,34 @@ _RATE = re.compile(r"rate|rating|percent|pct|%|discount|price|age|score|ratio|av
 _MONEY = re.compile(r"sales|revenue|amount|profit|total|income|fee|cost|value|quantity|units", re.I)
 
 
-def _table(columns: list[str], rows: list[list], language: str, title: str = "", total: int | None = None) -> dict:
+def _table(columns: list[str], rows: list[list], language: str, title: str = "", total: int | None = None,
+           path: list[str] | None = None) -> dict:
     shown = [[cell_text(v if not isinstance(v, (dict, list)) else str(v), language) for v in r] for r in rows]
     numeric = [any(_number(r[j]) for r in rows) and all(r[j] is None or _number(r[j]) for r in rows)
                for j in range(len(columns))]
     return {"title": title, "columns": columns, "rows": rows, "shown": shown, "numeric": numeric,
-            "total_rows": len(rows) if total is None else total}
+            "total_rows": len(rows) if total is None else total, "path": path or []}
 
 
 def _number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def tables(result: Any, language: str, title: str = "") -> list[dict]:
-    """A result of any shape as tables: single values go into a small name/value table."""
+def tables(result: Any, language: str, title: str = "", path: Sequence[str] = ()) -> list[dict]:
+    """A result of any shape as tables: single values go into a small name/value table.
+    `path`: the keys that lead to a table inside the result."""
     if result is None:
         return []
     if not isinstance(result, dict):
         values = result if isinstance(result, list) else [result]
         return [_table(["Result"], [[v] for v in values], language, title)]
     if result.get("type") == "table":
-        return [_table(result["columns"], result["rows"], language, title, result["total_rows"])]
+        return [_table(result["columns"], result["rows"], language, title, result["total_rows"], [*path])]
     single, nested = [], []
     for k, v in result.items():
         name = f"{title} / {k}" if title else str(k)
         if isinstance(v, (dict, list)):
-            nested += tables(v, language, name)
+            nested += tables(v, language, name, [*path, str(k)])
         else:
             single.append([k, v])
     return ([_table(["Name", "Value"], single, language, title)] if single else []) + nested
@@ -60,11 +63,15 @@ def figure(out: dict) -> dict | None:
     return fig
 
 
+def topic_of(out: dict) -> int:
+    return int(out["session"].rsplit("-", 1)[1])
+
+
 def turn(out: dict) -> dict:
     """One answered question."""
     t = out["tokens"]
     return {
-        "id": out["_id"], "topic": int(out["session"].rsplit("-", 1)[1]), "question": out["question"],
+        "id": out["_id"], "topic": topic_of(out), "question": out["question"],
         "understood": out["full_question"], "filters": out.get("filters") or [], "carried": out.get("carried") or [],
         "outcome": out["outcome"], "answer": out["answer"], "replaced": bool(out["number_check"]),
         "tables": tables(out["result"], out["language"]), "figure": figure(out), "language": out["language"],

@@ -6,7 +6,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from datamate import cli
 from datamate.agent import Agent
-from datamate.agent.indian import add_lakh, in_lakh
+from datamate.agent.indian import add_lakh, group_digits, in_lakh
+from datamate.agent.numbers import find_numbers, unsupported_numbers
+from evals.grade import in_text
 from datamate.sandbox import list_sheets
 from datamate.store import MemoryStore
 
@@ -127,18 +129,37 @@ def test_chart_proposal_is_checked_and_returned(csv_file):
 # --- lakh and crore -------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text,language,expected", [
-    ("बिक्री 2,297,200.86 रही।", "hi", "बिक्री 2,297,200.86 (22.97 लाख) रही।"),
-    ("বিক্রি ২,২৯৭,২০০.৮৬ হয়েছে।", "bn", "বিক্রি ২,২৯৭,২০০.৮৬ (২২.৯৭ লাখ) হয়েছে।"),
-    ("লাভ 45,000,000।", "bn", "লাভ 45,000,000 (4.50 কোটি)।"),
-    ("घाटा -156,131.29 है।", "hi", "घाटा -156,131.29 (-1.56 लाख) है।"),
+    ("बिक्री 2,297,200.86 रही।", "hi", "बिक्री 22,97,200.86 (22.97 लाख) रही।"),
+    ("বিক্রি ২,২৯৭,২০০.৮৬ হয়েছে।", "bn", "বিক্রি ২২,৯৭,২০০.৮৬ (২২.৯৭ লাখ) হয়েছে।"),
+    ("লাভ 45,000,000।", "bn", "লাভ 4,50,00,000 (4.50 কোটি)।"),
+    ("घाटा -156,131.29 है।", "hi", "घाटा -1,56,131.29 (-1.56 लाख) है।"),
     ("बिक्री 22.97 लाख रही।", "hi", "बिक्री 22.97 लाख रही।"),
-    ("बिक्री 2,297,200.86 (22.97 लाख) रही।", "hi", "बिक्री 2,297,200.86 (22.97 लाख) रही।"),
+    ("बिक्री 2,297,200.86 (22.97 लाख) रही।", "hi", "बिक्री 22,97,200.86 (22.97 लाख) रही।"),
     ("99,999 ग्राहक", "hi", "99,999 ग्राहक"), ("कोड 7654321", "hi", "कोड 7654321"),    # not in the result
     ("Sales were 2,297,200.86.", "en", "Sales were 2,297,200.86."),
 ])
 def test_lakh_next_to_big_numbers(text, language, expected):
     result = {"a": 2297200.8603, "b": 45000000, "c": -156131.2857, "d": 99999}
-    assert add_lakh(text, result, language) == expected
+    got = add_lakh(text, result, language)
+    assert got == expected
+    # the new commas change nothing for the number lock
+    assert [n.value for n in find_numbers(got)][:1] == [n.value for n in find_numbers(text)][:1]
+
+
+@pytest.mark.parametrize("number,grouped", [
+    ("469,764.06", "4,69,764.06"), ("469764.06", "4,69,764.06"), ("-12345678", "-1,23,45,678"), ("999", "999"),
+    ("1234", "1,234"), ("१२३४५६७.५", "१२,३४,५६७.५"), ("৪৬৯,৭৬৪", "৪,৬৯,৭৬৪"), ("1234567890", "1,23,45,67,890"),
+])
+def test_indian_digit_groups(number, grouped):
+    assert group_digits(number) == grouped
+
+
+def test_the_lock_and_the_grader_accept_indian_groups():
+    for text in ("कुल 4,69,764.06 (4.70 लाख)", "মোট ৪,৬৯,৭৬৪.০৬ (৪.৭০ লাখ)"):
+        assert unsupported_numbers(text, 469764.0612, "?") == []
+        assert in_text(text, 469764.0612)
+    assert in_text("कुल 4,69,764.06", 469764.0612) and not in_text("कुल 4,69,765.06", 469764.0612)
+    assert unsupported_numbers("कुल 4,69,765.06", 469764.0612, "?") == ["4,69,765.06"]
 
 
 def test_lakh_edges():
@@ -151,8 +172,8 @@ def test_hindi_answer_and_table_show_lakh(tmp_path):
     f.write_text("Region,Sales\nWest,2297200.86\nEast,5\n")
     a, _ = agent(code(GOOD), {"answer": "West में 2,297,200.86 की बिक्री हुई।"})
     out = a.ask(f, "किस region में सबसे ज़्यादा बिक्री?")
-    assert out["answer"] == "West में 2,297,200.86 (22.97 लाख) की बिक्री हुई।"
-    assert "2,297,200.86 (22.97 लाख)" in cli._table(out["result"], language="hi")
+    assert out["answer"] == "West में 22,97,200.86 (22.97 लाख) की बिक्री हुई।"
+    assert "22,97,200.86 (22.97 लाख)" in cli._table(out["result"], language="hi")
     assert "लाख" not in cli._table(out["result"])
 
 

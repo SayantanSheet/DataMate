@@ -42,6 +42,10 @@ export const sample = async () => (await (await call("/api/sample", { method: "P
 /** A fresh chat with the same file. */
 export const again = async (id: string) => (await (await call(`/api/sessions/${id}/again`, { method: "POST" })).json()) as Session;
 
+/** A whole result table as CSV, made by the server. */
+export const fullCsv = async (id: string, question: string, table: number) =>
+  (await call(`/api/sessions/${id}/questions/${question}/csv?table=${table}`)).blob();
+
 export async function upload(file: File): Promise<Session> {
   if (file.size > MAX_UPLOAD) throw new ApiError("The file is larger than 50 MB.", 413);
   const r = await call(`/api/uploads?name=${encodeURIComponent(file.name)}`, {

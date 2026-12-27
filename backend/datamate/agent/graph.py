@@ -32,6 +32,7 @@ from .charts import check_chart
 from .indian import add_lakh
 from .labels import asked_count, bad_wording, drop_currency, fix_wording, mentioned, missing_labels
 from .numbers import DIGITS, _collect, unsupported_numbers
+from .trends import fix_trend
 
 MAX_TRIES = 3
 RETRY_TEMPERATURE = 0.3   # per failed try: at 0 a model may repeat the same mistake
@@ -221,6 +222,7 @@ class Agent:
                       "assumptions": "", "result": None, "chart": None, "chart_note": "",
                       "full_question": s["question"], "filters": [], "carried": [], "scope": "", "top": 0}
         digest = file_digest(path) if path.is_file() else ""
+        self.llm.file = digest            # cached replies are deleted with the file
         out["file_key"] = cache_key("file", [digest, s["load_options"]])
         if s.get("file_key") != out["file_key"]:
             history = []                  # another file or sheet: a new conversation
@@ -319,7 +321,9 @@ class Agent:
                        "without a minus sign.")
         if not problem:
             period = period_line(s["draft"], s["result"], s["full_question"], s["language"])
-            return {"answer": add_lakh(s["draft"], s["result"], s["language"]) + period + s["scope"],
+            text = fix_trend(s["draft"], s["full_question"], s["result"], s["chart"], s["language"]) \
+                or TEXT["result"][s["language"]]
+            return {"answer": add_lakh(text, s["result"], s["language"]) + period + s["scope"],
                     "answer_source": "llm", "outcome": "answered", "problem": ""}
         if s["rewrites"] < 1:
             return {"rewrites": s["rewrites"] + 1, "problem": problem}

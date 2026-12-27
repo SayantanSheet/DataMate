@@ -10,14 +10,14 @@ const STEPS = [
   ["Profile", "Code reads the file and works out column types, date formats and basic statistics."],
   ["Write code", "The language model sees that profile and a few sample rows, and writes a short pandas program."],
   ["Run in the sandbox", "The program is checked, then runs with no network and no access to your files."],
-  ["Check", "Code looks for errors, empty results and lost filters. The model gets the reason and tries again, at most 3 tries."],
-  ["Answer", "The model puts the result into words. Code checks every number in the text against the result and your question."],
+  ["Check", "Code puts back filters that a follow-up lost, and looks for errors and empty results. The model gets the reason and tries again, at most 3 tries."],
+  ["Answer", "The model puts the result into words. Code checks every number in the text, and works out itself when a series over time rose or fell."],
 ];
 const LAYERS = [
   ["Code check", "Only an allowed list of Python is accepted: pandas, numpy and a few safe modules. No file, network or system access."],
   ["bubblewrap", "The program runs in its own Linux container without network, home folder or secrets. It sees one read-only copy of the file."],
-  ["Limits", "10 seconds, 1 GB of memory, limited processes and output. Anything over that is stopped."],
-  ["Plain results", "Only size-limited JSON comes back, never program objects."],
+  ["Limits", "10 seconds, 1 GB of memory, limited processes, files and output, set with Linux rlimits. Where systemd is available, a cgroup caps the memory of the whole container too."],
+  ["Plain results", "Only text comes back, never program objects: JSON up to 1 MB, or CSV up to 20 MB for a full download."],
 ];
 const SCORES = [
   { score: "40/40", name: "Development questions", note: "Single questions in English, Hindi and Bengali. DataMate was improved with this set, so a high score is expected. The first run was 39/40." },
@@ -25,13 +25,13 @@ const SCORES = [
   { score: "17/18", name: "Held-out questions, run once", note: "Never used for tuning. The one failure was a sandbox bug. It is fixed, but the score stays as measured." },
 ];
 const STACK = [
-  ["Agent", "Python, LangGraph, pandas"], ["Model", "gpt-oss-120b on Groq"], ["Sandbox", "Python AST check, bubblewrap, cgroups"],
+  ["Agent", "Python, LangGraph, pandas"], ["Model", "gpt-oss-120b on Groq"], ["Sandbox", "Python AST check, bubblewrap, rlimits, cgroups"],
   ["API", "FastAPI, server-sent events"], ["Storage", "MongoDB"], ["Page", "Next.js, TypeScript, Tailwind CSS, Plotly"],
 ];
 const LIMITS = [
   "It answers from one file or sheet at a time and can't join files.",
   "The number check proves that a number was computed. It can't prove that the question was understood correctly, so the filters and the code are always shown.",
-  "Files near 50 MB can hit the 10-second limit. Result tables stop at 200 rows.",
+  "Files near 50 MB can hit the 10-second limit. The page shows at most 200 rows of a result; the CSV has all of them, up to 20 MB.",
   "It is built for one person on one computer. There is no login.",
   "Column names, a few sample rows and small results are sent to Groq. The free plan has daily and per-minute limits.",
 ];

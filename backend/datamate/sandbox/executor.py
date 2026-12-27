@@ -5,7 +5,8 @@ Layers, each tested on its own in tests/test_sandbox_*.py:
   2. bubblewrap         no network; only a read-only COPY of the data is visible; the whole
                         chain starts with a minimal environment, so no secrets inside
   3. rlimits + cgroup   CPU, memory, processes, file size; plus a wall-clock timeout here
-  4. output             size-capped JSON, checked here; never pickle
+  4. output             size-capped JSON, checked here; never pickle. The full table for a download
+                        leaves as CSV text through the same pipe, with a cap of its own
 
 If bubblewrap is missing or broken, nothing runs. There is no weaker fallback.
 """
@@ -52,6 +53,9 @@ class Limits:
     scratch_mb: int = 50           # size of the writable folder /out
     output_bytes: int = 1 * MB
     input_mb: int = 50
+
+
+EXPORT = Limits(wall_s=20.0, cpu_s=20, output_bytes=20 * MB)      # for a full download
 
 
 @dataclass
@@ -209,7 +213,7 @@ def _interpret(stopped: str | None, code: int, out: bytes, err: bytes,
 
 def _run_sandboxed(path: str | Path, *, mode: str = "code", code: str = "",
                    load_options: dict | None = None, limits: Limits | None = None,
-                   guard: bool = True) -> SandboxResult:
+                   guard: bool = True, csv_path: list[str] | None = None) -> SandboxResult:
     """Layers 2-4 only. guard=False also turns off the restricted builtins; tests use it to
     prove that bubblewrap holds even if the AST check were beaten completely."""
     limits, source = limits or Limits(), Path(path)
@@ -229,9 +233,13 @@ def _run_sandboxed(path: str | Path, *, mode: str = "code", code: str = "",
         copy = Path(tmp) / f"input{source.suffix.lower()}"
         shutil.copyfile(source, copy)
         request = {"mode": mode, "code": code, "guard": guard, "data": f"/in/{copy.name}",
-                   "load_options": load_options or {}, "limits": asdict(limits)}
+                   "load_options": load_options or {}, "limits": asdict(limits), "csv_path": csv_path}
         (Path(tmp) / "request.json").write_text(json.dumps(request), encoding="utf-8")
-        res = _interpret(*_watch(_command(bwrap, Path(tmp), limits), limits), limits)
+        stopped, exit_code, out, err = _watch(_command(bwrap, Path(tmp), limits), limits)
+    head, line, body = out.partition(b"\n") if csv_path is not None else (out, b"", b"")
+    res = _interpret(stopped, exit_code, head, err, limits)
+    if res.ok and csv_path is not None:
+        res.result = body if line else None
     res.seconds = round(time.monotonic() - started, 3)
     return res
 
@@ -243,6 +251,16 @@ def run_code(path: str | Path, code: str, *, load_options: dict | None = None,
     if problems:
         return SandboxResult("blocked", error="; ".join(problems[:5]), problems=problems)
     return _run_sandboxed(path, code=code, load_options=load_options, limits=limits)
+
+
+def export_csv(path: str | Path, code: str, table: list[str], *, load_options: dict | None = None,
+               limits: Limits = EXPORT) -> SandboxResult:
+    """Run checked code again and return one whole table of its result as CSV bytes, for a download.
+    `table` is the list of keys that lead to it ([] if the result is the table)."""
+    problems = check_code(code)
+    if problems:
+        return SandboxResult("blocked", error="; ".join(problems[:5]), problems=problems)
+    return _run_sandboxed(path, code=code, load_options=load_options, limits=limits, csv_path=table)
 
 
 def profile_file(path: str | Path, *, load_options: dict | None = None,

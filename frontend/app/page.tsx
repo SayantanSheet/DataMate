@@ -221,7 +221,7 @@ export default function Page() {
             {current && turns.map((t, i) => (
               <Fragment key={t.id}>
                 {i > 0 && t.topic !== turns[i - 1].topic && divider(t.topic)}
-                <Answer turn={t} file={current.file} ref={i === turns.length - 1 ? lastTurn : undefined} />
+                <Answer turn={t} session={current.id} file={current.file} ref={i === turns.length - 1 ? lastTurn : undefined} />
               </Fragment>
             ))}
             {current && turns.length > 0 && current.topic > lastTopic && divider(current.topic)}

@@ -12,11 +12,13 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
 from datamate.agent import Agent
+from datamate.agent.graph import file_digest
 from datamate.api import files
 from datamate.api.app import SAMPLE, create_app, friendly
 from datamate.api.view import examples, tables
 from datamate.config import load_settings
 from datamate.llm import AuthError, RateLimitError
+from datamate.sandbox import SandboxResult
 from datamate.store import MemoryStore
 
 from .test_agent import FakeLLM, code
@@ -171,9 +173,9 @@ def test_progress_then_the_answer_then_history(web):
     assert stages == ["profiling", "writing", "running", "checking", "answer"]
     turn = events[-1]["turn"]
     assert turn["filters"] == ["Order Date: 2017"] and turn["tokens"] == 220 and turn["attempts"][0]["code"] == YEAR
-    assert turn["answer"] == "West में 725,000.50 (7.25 लाख) बिक्री।"
+    assert turn["answer"] == "West में 7,25,000.50 (7.25 लाख) बिक्री।"
     assert turn["tables"][0]["rows"][1] == ["West", 725000.5]
-    assert turn["tables"][0]["shown"][1] == ["West", "725,000.50 (7.25 लाख)"]
+    assert turn["tables"][0]["shown"][1] == ["West", "7,25,000.50 (7.25 लाख)"]
     axis = turn["figure"]["layout"]["yaxis"]
     assert "लाख" in axis["ticktext"][-1] and "width" not in turn["figure"]["layout"]
     assert "7.25 लाख" in turn["figure"]["data"][0]["text"]
@@ -395,3 +397,43 @@ def test_web_settings_come_from_the_environment(monkeypatch, tmp_path):
 def test_every_error_names_its_kind():
     kinds = [friendly(e)["kind"] for e in (RateLimitError("x", 60), AuthError("x"), RuntimeError("x"))]
     assert kinds == ["limit", "key", "server"]
+
+
+# --- the whole result as CSV ------------------------------------------------------------------------
+
+LONG = "Name,Sales\n" + "".join(f"=n{i},{i}\n" for i in range(700))
+
+
+def test_download_of_all_rows(web):
+    sid = web.upload(LONG.encode()).json()["id"]
+    turn = web.ask(sid, "Show all rows", code("result = df[df['Sales'] > 9]"), {"answer": "There are 690 rows."})[-1]["turn"]
+    assert len(turn["tables"][0]["rows"]) == 200 and turn["tables"][0]["total_rows"] == 690
+    seen, stored = len(web.llm.prompts), sorted(web.folder.iterdir())
+    r = web.http.get(f"/api/sessions/{sid}/questions/{turn['id']}/csv")
+    lines = r.content.decode("utf-8-sig").split("\r\n")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert len(lines) == 692 and lines[1] == "'=n10,10" and lines[-2] == "'=n699,699"
+    # no model call, and nothing is left on the disk
+    assert len(web.llm.prompts) == seen and sorted(web.folder.iterdir()) == stored
+    other = web.upload(CSV).json()["id"]
+    for sid_, qid, at in ((other, turn["id"], 0), (sid, "x", 0), (sid, turn["id"], 1), (sid, turn["id"], -1)):
+        assert web.http.get(f"/api/sessions/{sid_}/questions/{qid}/csv?table={at}").status_code == 404
+
+
+def test_a_too_big_download_says_so(web, monkeypatch):
+    sid = web.upload(LONG.encode()).json()["id"]
+    turn = web.ask(sid, "Show all rows", code("result = df"), {"answer": "There are 700 rows."})[-1]["turn"]
+    monkeypatch.setattr("datamate.api.app.export_csv", lambda *a, **k: SandboxResult("output_limit"))
+    r = web.http.get(f"/api/sessions/{sid}/questions/{turn['id']}/csv")
+    assert r.status_code == 413 and "larger than 20 MB" in r.json()["detail"]
+
+
+def test_cached_replies_go_with_the_last_chat_of_a_file(web):
+    one, two = web.upload().json()["id"], web.upload().json()["id"]
+    digest = file_digest(next(web.folder.iterdir()))
+    web.store.cache_set("llm:a", {"code": "x"}, digest)
+    web.store.cache_set("llm:b", {"code": "y"}, "another file")
+    web.http.delete(f"/api/sessions/{one}")
+    assert web.store.cache_get("llm:a")
+    web.http.delete(f"/api/sessions/{two}")
+    assert web.store.cache_get("llm:a") is None and web.store.cache_get("llm:b")

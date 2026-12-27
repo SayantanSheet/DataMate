@@ -80,7 +80,7 @@ def test_a_colour_belongs_to_a_name_and_not_to_its_rank():
 
 def test_cell_text_cannot_add_markup():
     evil = '<a href="javascript:alert(1)">x</a>'
-    fig = build_figure(spec(), table(["Region", "Sales"], (evil, 1.0), ("W", 2.0)), evil)
+    fig = build_figure(spec(), table(["Region", "Sales"], (evil, 2.0), ("W", 1.0)), evil)
     assert "<a" not in json.dumps(fig) and "&lt;a" in fig["layout"]["yaxis"]["ticktext"][0]
 
 
@@ -161,4 +161,23 @@ def test_small_numbers_and_percent_stay_as_they_are():
 
 def test_hover_text_is_the_exact_value_and_has_no_markup():
     fig = build_figure(spec(), table(["Region", "Sales"], ("<b>West</b>", 725457.8), ("East", 1.0)), "", "hi")
-    assert fig["data"][0]["hovertext"][0] == "&lt;b&gt;West&lt;/b&gt;<br>725,457.80 (7.25 लाख)"
+    assert fig["data"][0]["hovertext"][0] == "&lt;b&gt;West&lt;/b&gt;<br>7,25,457.80 (7.25 लाख)"
+
+
+def test_bars_of_categories_are_sorted_and_periods_are_not():
+    fig = build_figure(spec(), table(["Region", "Sales"], ("A", 1.0), ("B", 9.0), ("C", -4.0), ("D", 5.0)), "")
+    assert fig["layout"]["xaxis"]["ticktext"] == ["B", "D", "A", "C"] and fig["data"][0]["y"] == [1.0, 9.0, -4.0, 5.0]
+    assert fig["data"][0]["x"] == [2, 0, 3, 1]
+    for names in (("2017-01", "2017-02", "2017-03"), ("Jan", "Feb", "Mar"), ("First Half 2016", "Second Half 2016", "First Half 2017"),
+                  ("18-25", "26-40", "65+"), (2015, 2016, 2017), ("Mon", "Tue", "Wed")):
+        fig = build_figure(spec(), table(["Region", "Sales"], *zip(names, (1.0, 9.0, 5.0), strict=True)), "")
+        bar = fig["data"][0]
+        assert bar["y" if bar["orientation"] == "h" else "x"] == [0, 1, 2], names
+
+
+def test_bars_leave_room_for_their_labels():
+    fig = build_figure(spec(), table(["Region", "Sales"], ("A", 470000.0), ("B", 90000.0)), "", "hi")
+    low, high = fig["layout"]["yaxis"]["range"]
+    assert low == 0 and high > 470000 * 1.1
+    fig = build_figure(spec(), table(["Region", "Sales"], ("A", 0.0), ("B", 0.0)), "")
+    assert "range" not in fig["layout"]["yaxis"]

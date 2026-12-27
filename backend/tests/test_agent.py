@@ -237,6 +237,10 @@ def test_mongodb_store_and_checkpointer(csv_file):
         assert store.db.checkpoint_writes.count_documents({"thread_id": "chat-s"}) == 0
         store.cache_set(cache_key("t", 1), {"a": 1})
         assert store.cache_get(cache_key("t", 1)) == {"a": 1} and store.cache_get("nope") is None
+        store.cache_set(cache_key("t", 2), {"a": 2}, "file-1")
+        store.cache_delete_file("file-1")
+        store.cache_delete_file("")               # never deletes entries without a file
+        assert store.cache_get(cache_key("t", 2)) is None and store.cache_get(cache_key("t", 1))
     finally:
         store.client.drop_database(name)
         store.close()

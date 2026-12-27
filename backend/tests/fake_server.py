@@ -27,8 +27,16 @@ SCRIPT = [
     ("weather", None, "This file has no weather data."),
     ("month by month", ["d = df[df['Order Date'].dt.year == 2025]\n"
                         "result = d.groupby(d['Order Date'].dt.strftime('%Y-%m'))['Revenue (INR)'].sum().reset_index()"],
-     {"answer": "Revenue in 2025 was lowest in February and highest in October.",
+     # a real reply of the model: thin spaces around the numbers, and the fall in May is missing
+     {"answer": "Revenue in 2025 rose from\u202f78,193.55\u202fINR in January to\u202f107,347.27\u202fINR in October. "
+                "It generally increased with some dips in February, June, August and November.",
       "chart": {"type": "line", "x": "Order Date", "y": "Revenue (INR)", "color": None}}),
+    ("every order", ["result = df[['Order ID', 'City', 'Revenue (INR)']]"], {"answer": "There are 4,000 orders."}),
+    ("by city", ["result = df.groupby('City', as_index=False)['Revenue (INR)'].sum()"],
+     {"answer": "The five cities are Bengaluru, Delhi, Jaipur, Kolkata and Mumbai.", "chart": {**CHART, "x": "City", "y": "Revenue (INR)"}}),
+    ("शहर", ["result = df.groupby('City', as_index=False)['Revenue (INR)'].sum()"],
+     {"answer": "Kolkata में 485,335.52, Bengaluru में 469,764.06, Mumbai में 437,132.97, "
+                "Delhi में 365,010.44 और Jaipur में 168,748.82 revenue रहा।", "chart": {**CHART, "x": "City", "y": "Revenue (INR)"}}),
     ("html", ["result = df.groupby('Note', as_index=False)['Sales'].sum()"],
      {"answer": "<b>bold</b> <img src=x onerror=\"document.title='HACKED'\"> has 391,721.90; plain has the most.", "chart": {**CHART, "x": "Note"}}),
     ("retry", ["result = df['Nope'].sum()", "result = df['Sales'].sum()"], {"answer": "Total sales are 1,842,560.32."}),
@@ -52,12 +60,16 @@ class Scripted:
             raise RateLimitError("limit", 840.0)
         if "wait" in asked and "You explain" not in messages[0]["content"]:
             self.sleep(5)                                       # like the real client before a full minute
-        self.meter.add("fake-model", 1200, 90)
+        cached = "once more" in asked
+        if cached:
+            self.meter.cache_hits += 1
+        else:
+            self.meter.add("fake-model", 1200, 90)
         if "You explain the result" in messages[0]["content"]:
-            return answer, "fake-model", False
+            return answer, "fake-model", cached
         if codes is None:
             return {"action": "cannot_answer", "message": answer}, "fake-model", False
-        return {"action": "code", "code": codes[min(len(messages) // 2 - 1, len(codes) - 1)], "assumptions": ""}, "fake-model", False
+        return {"action": "code", "code": codes[min(len(messages) // 2 - 1, len(codes) - 1)], "assumptions": ""}, "fake-model", cached
 
 
 if __name__ == "__main__":
